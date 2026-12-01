@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Andenes: doble línea</title>
+<style>
+*{box-sizing:border-box;margin:0}
+body{font-family:system-ui,sans-serif;background:#2b1f16;color:#f7edd8;padding:8px}
+main{max-width:1040px;margin:auto;display:grid;gap:8px}
+@media(min-width:820px){main{grid-template-columns:minmax(0,1fr) 300px;align-items:start}header{grid-column:1/-1}canvas{max-height:calc(100vh - 95px);max-width:calc(100vh - 95px);margin:auto}}
+h1{font-size:1.2rem}
+.stats{display:flex;gap:6px;flex-wrap:wrap;margin-top:5px}.stats span{background:#1a120c;border-radius:8px;padding:4px 9px;font-weight:700}
+canvas{width:100%;aspect-ratio:1;display:block;touch-action:none;cursor:grab}
+aside{display:grid;gap:8px}
+button{font:inherit;color:inherit;background:#6b4b2f;border:2px solid transparent;border-radius:10px;padding:10px 6px;cursor:pointer}
+button:disabled{opacity:.4;cursor:default}button:focus-visible{outline:3px solid #fff}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:6px}.row3{display:grid;grid-template-columns:1fr 1.4fr 1fr;gap:6px}
+#ok{background:#e9a926;color:#241800;font-weight:700}
+#msg{background:#f7edd8;color:#2b1f16;border-radius:8px;padding:8px;font-size:.9rem;min-height:56px}
+details{background:#1a120c;border-radius:10px;padding:10px;font-size:.87rem;line-height:1.45}summary{font-weight:700;cursor:pointer}details p{margin-top:6px}
+</style></head><body>
+<main>
+<header><h1>🥔 Andenes: doble línea</h1><div class="stats" id="stats"></div></header>
+<canvas id="c" width="720" height="720" tabindex="0" role="img" aria-label="Terrazas circulares con papas de colores. Flechas arriba y abajo eligen anillo, izquierda y derecha giran, Enter confirma."></canvas>
+<aside>
+ <div id="msg" aria-live="polite"></div>
+ <div class="row3"><button id="left">↺ Girar</button><button id="ok">✔ Confirmar</button><button id="right">Girar ↻</button></div>
+ <div class="row"><button id="ring"></button><button id="hint">💡 Pista</button></div>
+ <details open><summary>Cómo se juega</summary>
+ <p>Los zombies bajan por los <b>corredores delimitados por líneas</b>, entre las papas.</p>
+ <p>Para eliminar uno, formá <b>dos líneas de 3 papas</b>, una a cada lado del espacio por el que baja.</p>
+ <p>Las 3 papas de cada línea tienen que ser del mismo color. La izquierda y la derecha pueden ser de colores distintos. El zombie no tiene color.</p>
+ <p><b>Arrastrá un anillo</b> y soltalo. Cada giro es una jugada, sin importar cuántos lugares muevas.</p>
+ <p>Los <b>aros blancos</b> marcan los anillos que ya coinciden en la combinación más avanzada de cada zombie. El contador del borde (como 2/3) dice cuántos son.</p>
+ <p>El número chico indica en cuántas jugadas baja una terraza. Con borde rojo, está por entrar a tu casa.</p>
+ <p>Al eliminarlo se renuevan las papas usadas. Con botones: elegí el anillo, girá y confirmá.</p></details>
+ <div class="row"><button data-new="tranqui">Nueva tranqui</button><button data-new="normal">Nueva normal</button></div>
+</aside>
+</main>
+<script>
+const S=12,R=3,mod=v=>((v%S)+S)%S;
+// step: jugadas por terraza · every: jugadas entre zombies
+const LEVELS={tranqui:{colors:3,step:5,every:6,total:8,lives:3},normal:{colors:4,step:2,every:3,total:15,lives:3}};
+// El zombie del espacio s baja entre las papas s y s+1. board[0] = anillo del centro.
+const pick=(g,n)=>Math.floor(g.rnd()*n);
+function shuffle(g,a){for(let i=a.length-1;i>0;i--){const j=pick(g,i+1);[a[i],a[j]]=[a[j],a[i]];}return a;}
+// Cada anillo son 6 pares de papas vecinas, con todos los colores presentes
+function makeRing(g){
+ const c=g.cfg.colors,blocks=shuffle(g,Array.from({length:S/2},(_,i)=>i<c?i:pick(g,c)));
+ const row=blocks.flatMap(v=>[v,v]),k=pick(g,S);return row.map((_,s)=>row[mod(s-k)]);
+}
+const columns=[...Array(S).keys()];
+const hasAdj=(row,l,r)=>columns.some(s=>row[s]===l&&row[mod(s+1)]===r);
+const lineDone=(board,s)=>board.every(row=>row[mod(s)]===board[0][mod(s)]);
+// Dos líneas de 4, una a cada lado. Cada una de un solo color (pueden ser distintos entre sí)
+const matched=(board,z)=>lineDone(board,z.s)&&lineDone(board,z.s+1);
+// La combinación izquierda/derecha más avanzada en ese espacio
+function progress(board,s){
+ let best={rows:[]};
+ for(let l=0;l<4;l++)for(let r=0;r<4;r++){
+  const rows=[...board.keys()].filter(i=>board[i][s]===l&&board[i][mod(s+1)]===r);
+  if(rows.length>best.rows.length)best={l,r,rows};
+ }
+ return best;
+}
+const keepsPairs=(row,n)=>Array.from({length:n},(_,c)=>c).every(c=>hasAdj(row,c,c));
+const gap=(a,b)=>Math.min(mod(a-b),mod(b-a));
+function newGame(level='normal',rnd=Math.random){
+ const g={level,cfg:LEVELS[level],rnd,turn:0,kills:0,spawned:0,zombies:[],over:null,nid:1,since:0};
+ g.lives=g.cfg.lives;
+ do{g.board=Array.from({length:R},()=>makeRing(g));addZombie(g,true);if(progress(g.board,g.zombies[0].s).rows.length<=1)break;g.zombies=[];g.spawned=0;}while(true);
+ return g;
+}
+function addZombie(g){
+ if(g.spawned>=g.cfg.total)return;
+ const free=[...Array(S).keys()].filter(s=>g.zombies.every(z=>gap(z.s,s)>=2));
+ if(!free.length)return;
+ let z,tries=0;
+ do z={id:g.nid,s:free[pick(g,free.length)],d:R,wait:g.cfg.step};while(g.board&&progress(g.board,z.s).rows.length>1&&++tries<60);
+ g.nid++;g.spawned++;g.zombies.push(z);g.since=0;
+}
+const rotated=(b,r,k)=>b.map((row,i)=>i===r?row.map((_,s)=>row[mod(s-k)]):row);
+function preview(g,r,k){const board=rotated(g.board,r,k);return{board,dead:g.zombies.filter(z=>matched(board,z))};}
+// Las papas usadas cambian de color; cada anillo conserva un par de cada color
+function renew(g,used){
+ for(const u of used){
+  const a=u.s,b=mod(u.s+1);
+  for(let tries=0;tries<40;tries++){
+   for(const row of g.board){
+    const old=[row[a],row[b]];
+    row[a]=pick(g,g.cfg.colors);row[b]=pick(g,g.cfg.colors);
+    if(!keepsPairs(row,g.cfg.colors)){row[a]=old[0];row[b]=old[1];}
+   }
+   if(!lineDone(g.board,a)&&!lineDone(g.board,b))break;
+  }
+ }
+}
+function play(g,r,k){
+ if(g.over||mod(k)===0)return null;
+ g.board=rotated(g.board,r,k);g.turn++;g.since++;
+ const shown=g.board.map(x=>[...x]),before=g.zombies.map(z=>({...z}));
+ const dead=g.zombies.filter(z=>matched(g.board,z));
+ g.zombies=g.zombies.filter(z=>!dead.includes(z));g.kills+=dead.length;
+ renew(g,dead);
+ for(const z of g.zombies)if(--z.wait<=0){z.d--;z.wait=g.cfg.step;}
+ const arrived=g.zombies.filter(z=>z.d<0).length;g.lives-=arrived;g.zombies=g.zombies.filter(z=>z.d>=0);
+ if(g.lives<=0){g.lives=0;g.over='lose';}
+ else{
+  if(g.since>=g.cfg.every||!g.zombies.length)addZombie(g);
+  if(!g.zombies.length&&g.spawned>=g.cfg.total)g.over='win';
+ }
+ return{dead,shown,before,arrived};
+}
+const urgency=z=>z.d*100+z.wait;
+const movesLeft=(g,z)=>z.d*g.cfg.step+z.wait;
+// Giro que acerca al zombie más urgente a su doble línea
+function bestMove(g){
+ const targets=[...g.zombies].sort((a,b)=>urgency(a)-urgency(b));
+ for(const z of targets){
+  let best=null;
+  for(let l=0;l<g.cfg.colors;l++)for(let c=0;c<g.cfg.colors;c++){
+   if(!g.board.every(row=>hasAdj(row,l,c)))continue;
+   const todo=[...g.board.keys()].filter(i=>!(g.board[i][z.s]===l&&g.board[i][mod(z.s+1)]===c));
+   if(!best||todo.length<best.todo.length)best={l,c,todo};
+  }
+  if(!best||!best.todo.length||best.todo.length>movesLeft(g,z))continue;
+  const r=best.todo[0];
+  const ks=columns.slice(1).filter(k=>{const row=rotated(g.board,r,k)[r];return row[z.s]===best.l&&row[mod(z.s+1)]===best.c;}).sort((a,b)=>Math.min(a,S-a)-Math.min(b,S-b));
+  if(ks.length)return{r,k:ks[0],z};
+ }
+ return{r:0,k:1,z:targets[0]};
+}
+
+const $=id=>document.getElementById(id),cv=$('c'),x=cv.getContext('2d');
+const C=360,H=90,W=76,LANE=16,A=Math.PI*2/S;
+const COL=[['#e0473a','●','roja'],['#f2c12e','▲','amarilla'],['#8e4fbf','■','morada'],['#3586d6','★','azul']];
+let G=newGame('tranqui'),ring=0,off=0,drag=null,anim=null,hintShown=false;
+let note='Arrastrá un anillo. Armá una línea de 3 papas del mismo color a cada lado de un zombie.';
+const norm=()=>mod(Math.round(off));
+let tween=null,spun=Array(R).fill(0);
+// anima el anillo elegido hasta quedar justo en una parcela
+function spin(to,done){
+ const from=off,t0=performance.now(),dur=Math.min(700,180+Math.abs(to-from)*130),me=tween={};
+ ui();
+ const frame=now=>{
+  if(tween!==me)return;
+  const p=Math.min(1,Math.max(0,(now-t0)/dur));off=from+(to-from)*(1-Math.pow(1-p,3));
+  if(p<1){draw();requestAnimationFrame(frame);}else{off=to;tween=null;done?done():(ui(),draw());}
+ };
+ requestAnimationFrame(frame);
+}
+const pt=(a,d)=>[C+Math.cos(a)*d,C+Math.sin(a)*d];
+const ang=s=>-Math.PI/2+(s+.5)*A;
+function disc(r,c){x.beginPath();x.arc(C,C,r,0,7);x.fillStyle=c;x.fill();}
+function text(t,px,py,size,color){x.font=`bold ${size}px system-ui`;x.textAlign='center';x.textBaseline='middle';x.fillStyle=color;x.fillText(t,px,py);}
+function potato(px,py,a,c,lift=0){
+ if(lift>.02){x.beginPath();x.ellipse(px+4*lift,py+6*lift,14,20,a+Math.PI/2,0,7);x.fillStyle=`rgba(20,10,0,${.35*lift})`;x.fill();}
+ x.save();x.translate(px,py-5*lift);x.scale(1+.16*lift,1+.16*lift);x.translate(-px,-py);
+ x.beginPath();x.ellipse(px,py,14,20,a+Math.PI/2,0,7);x.fillStyle=COL[c][0];x.fill();x.lineWidth=2.5;x.strokeStyle='#2b1608';x.stroke();
+ text(COL[c][1],px,py+1,19,c===1?'#4a3200':'#fff');
+ x.restore();
+}
+const laneAng=s=>-Math.PI/2+(s+1)*A;
+function zombie(z,dead,ghost,count){
+ const[px,py]=pt(laneAng(z.s),H+(z.d+(z.d===R?.32:.5))*W),danger=z.d===0&&z.wait===1;
+ x.beginPath();x.arc(px,py,14,0,7);x.fillStyle='#a9d48a';x.fill();x.lineWidth=danger?4:2;x.strokeStyle=danger?'#ff1500':'#fff';x.stroke();
+ for(const dx of[-5,5]){x.beginPath();x.arc(px+dx,py-5,3,0,7);x.fillStyle='#1d2b14';x.fill();}
+ text(z.wait,px,py+6,15,'#1d2b14');
+ if(dead)text('✖',px,py,44,'#fff');
+ else{const[tx,ty]=pt(laneAng(z.s)+.15,333);x.fillStyle='#1a120c';x.fillRect(tx-23,ty-12,46,24);x.strokeStyle='#a9d48a';x.lineWidth=3;x.strokeRect(tx-23,ty-12,46,24);text(count+'/'+R,tx,ty+1,17,'#fff');}
+}
+function draw(){
+ x.clearRect(0,0,720,720);disc(358,'#4a3423');
+ for(let r=R-1;r>=0;r--){disc(H+(r+1)*W,'#cdb893');disc(H+(r+1)*W-5,r===ring?'#8c6a45':'#6f5337');}
+ const turning=!anim&&!G.over&&off!==0,board=anim?anim.board:G.board;
+ const pv=turning&&norm()?preview(G,ring,norm()):null;
+ const zs=anim?anim.zombies:G.zombies;
+ // tablero tal como quedaría al soltar
+ const result=anim?anim.board:pv?pv.board:G.board;
+ for(let r=0;r<R;r++){
+  const turn=spun[r]+(!anim&&r===ring?off:0);
+  for(let i=0;i<S*3;i++){const[qx,qy]=pt((i/3+turn)*A+.06,H+r*W+9+(i%3)*3);x.beginPath();x.arc(qx,qy,2+(i%3),0,7);x.fillStyle=i%3?'#d8c29b99':'#2b1a0c88';x.fill();}
+ }
+ for(let s=0;s<S;s++){
+  const a=laneAng(s),active=zs.some(z=>z.s===s);x.save();x.translate(C,C);x.rotate(a);
+  x.fillStyle=active?'#4d5a36':'#3d2c1e';x.fillRect(H-4,-LANE,328-H+4,LANE*2);
+  x.strokeStyle='#ead9b5';x.lineWidth=2.5;x.beginPath();for(const y of[-LANE,LANE]){x.moveTo(H-4,y);x.lineTo(328,y);}x.stroke();x.restore();
+ }
+ const progs=zs.map(z=>({z,p:progress(result,z.s)}));
+ for(let r=0;r<R;r++)for(let s=0;s<S;s++){
+  const a=ang(s)+(turning&&r===ring?off*A:0),[px,py]=pt(a,H+(r+.5)*W);
+  const at=turning&&r===ring?mod(s+Math.round(off)):s;
+  if(!(turning&&r===ring&&Math.abs(off-Math.round(off))>.04)&&progs.some(({z,p})=>p.rows.includes(r)&&(at===z.s||at===mod(z.s+1)))){x.beginPath();x.ellipse(px,py,16.5,23,a+Math.PI/2,0,7);x.fillStyle='#fff';x.fill();}
+  const lift=turning&&r===ring?Math.abs(Math.sin(off*Math.PI)):0;
+  potato(px,py,a,board[r][s],lift);
+ }
+ disc(H,'#cdb893');disc(H-6,'#d9a85b');
+ x.fillStyle='#9a8268';x.fillRect(C-32,C-6,64,40);x.fillStyle='#b8572f';x.beginPath();x.moveTo(C-46,C-4);x.lineTo(C,C-46);x.lineTo(C+46,C-4);x.fill();x.fillStyle='#3a2616';x.fillRect(C-9,C+10,18,24);
+ for(const z of zs)zombie(z,anim?anim.dead.some(d=>d.id===z.id):!!pv&&pv.dead.some(d=>d.id===z.id),false,progress(result,z.s).rows.length);
+}
+function ui(){
+ $('stats').innerHTML=`<span>❤️ ${G.lives}</span><span>🧟 Vencidos ${G.kills}/${G.cfg.total}</span><span>Jugada ${G.turn+1}</span><span>${G.level==='normal'?'Normal':'Tranqui'}</span>`;
+ $('msg').textContent=G.over?(G.over==='win'?`🎉 ¡Cosecha salvada en ${G.turn} jugadas!`:`💀 Los zombies tomaron tu casa. Venciste ${G.kills}.`):note;
+ const busy=!!anim||!!G.over||!!tween;
+ $('left').disabled=$('right').disabled=$('hint').disabled=busy;$('ok').disabled=busy||!norm();
+ $('ring').textContent=`Anillo ${ring+1} de ${R} ⇅`;
+}
+function commit(){
+ const k=norm(),r=ring;
+ if(anim||G.over||tween)return;
+ spun[r]=(spun[r]+Math.round(off))%S;off=0;
+ if(!k){ui();draw();return;}
+ const res=play(G,r,k),n=res.dead.length;
+ note=(n?`💥 ¡Doble línea! ${n} zombie${n>1?'s':''} menos.`:'Giro hecho.')+(res.arrived?` 🏠 ${res.arrived} llegó a tu casa.`:'');
+ if(n){anim={board:res.shown,zombies:res.before,dead:res.dead};timer=setTimeout(()=>{anim=null;ui();draw();},1100);}
+ ui();draw();
+}
+let timer;
+function turnBy(d){if(anim||G.over||tween)return;const to=Math.round(off)+d;spin(to,()=>{note=!norm()?'El anillo está en su lugar.':preview(G,ring,norm()).dead.length?'✖ Este giro completa la doble línea. Tocá «Confirmar».':'Mirá los aros y el contador antes de confirmar.';ui();draw();});}
+function polar(e){const b=cv.getBoundingClientRect(),dx=(e.clientX-b.left)*720/b.width-C,dy=(e.clientY-b.top)*720/b.height-C;return{a:Math.atan2(dy,dx),d:Math.hypot(dx,dy)};}
+cv.onpointerdown=e=>{
+ if(anim||G.over||drag||tween)return;const p=polar(e),r=Math.floor((p.d-H)/W);if(r<0||r>=R)return;
+ if(r!==ring)off=0;ring=r;drag={id:e.pointerId,last:p.a,moved:false,start:off};cv.setPointerCapture(e.pointerId);ui();draw();
+};
+cv.onpointermove=e=>{
+ if(!drag||e.pointerId!==drag.id)return;let a=polar(e).a,d=a-drag.last;if(d>Math.PI)d-=2*Math.PI;if(d<-Math.PI)d+=2*Math.PI;
+ drag.last=a;off+=d/A;if(Math.abs(off-drag.start)>.3)drag.moved=true;draw();
+};
+cv.onpointerup=e=>{if(!drag||e.pointerId!==drag.id)return;const m=drag.moved;drag=null;spin(Math.round(off),m?commit:null);};
+cv.onpointercancel=()=>{drag=null;spin(Math.round(off));};
+$('left').onclick=()=>turnBy(-1);$('right').onclick=()=>turnBy(1);$('ok').onclick=()=>{if(!tween)commit();};
+$('ring').onclick=()=>{if(tween||anim)return;ring=(ring+1)%R;off=0;note='Anillo 1 es el del centro. El elegido se ve más claro.';ui();draw();};
+cv.onkeydown=e=>{if(tween||anim||drag){e.preventDefault();return;}const m={ArrowLeft:()=>turnBy(-1),ArrowRight:()=>turnBy(1),ArrowUp:()=>{ring=Math.min(R-1,ring+1);off=0;ui();draw();},ArrowDown:()=>{ring=Math.max(0,ring-1);off=0;ui();draw();},Enter:commit}[e.key];if(m){e.preventDefault();m();}};
+$('hint').onclick=()=>{if(tween)return;const b=bestMove(G);ring=b.r;off=0;note='💡 Este giro avanza la doble línea del zombie más cercano. Confirmalo si te convence.';spin(b.k>S/2?b.k-S:b.k);};
+let armed=null;
+document.querySelectorAll('[data-new]').forEach(btn=>{const label=btn.textContent;btn.onclick=()=>{
+ if(!G.over&&G.turn>0&&armed!==btn){armed=btn;btn.textContent='Tocá otra vez';setTimeout(()=>{btn.textContent=label;if(armed===btn)armed=null;},3000);return;}
+ armed=null;btn.textContent=label;clearTimeout(timer);anim=null;tween=null;spun.fill(0);off=0;drag=null;G=newGame(btn.dataset.new);note='Partida nueva. Arrastrá un anillo.';ui();draw();};});
+ui();draw();
+</script></body></html>

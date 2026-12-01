@@ -1,0 +1,37 @@
+{
+	"time_seconds": 30,
+	"colors": 4,
+	"points_per_potato": 10,
+	"levels": [
+		{
+			"target": 150
+		},
+		{
+			"target": 200
+		},
+		{
+			"target": 260
+		},
+		{
+			"target": 320
+		},
+		{
+			"target": 380
+		},
+		{
+			"target": 440
+		},
+		{
+			"target": 500
+		},
+		{
+			"target": 570
+		},
+		{
+			"target": 640
+		},
+		{
+			"target": 720
+		}
+	]
+}

@@ -1,0 +1,4 @@
+Reviewed-Content-Hash: src/core/andenes_game.gd a6004a816ff05c62ac1390d3edd1024985ad0894
+Reviewed-Content-Hash: src/ui/board_view.gd 8fe02e3ba7e71ee044fd37a7d2d79f05a981c9a1
+Reviewed-Content-Hash: src/main.gd 3998c95cd7aa32568f2cf75fb25c0da9c3fe735f
+Reviewed-Content-Hash: assets/data/andenes_levels.json 6f2cdfd3802cf8be616b436fb0453639087d3e8f
