@@ -22,15 +22,18 @@ const C := 360.0
 const H := 90.0
 const W := 76.0
 const A := TAU / S
-## Potato half sizes (tangential, radial).
-const POTATO_RX := 18.0
-const POTATO_RY := 26.0
+## On-board potato height; width follows the sprite's aspect.
+const POTATO_HEIGHT := 62.0
 ## Animation timings, seconds.
 const CLEAR_SECONDS := 0.28
 const FILL_SECONDS := 0.22
 
-const POTATO_COLORS: Array[Color] = [
-	Color("#e0473a"), Color("#f2c12e"), Color("#8e4fbf"), Color("#3586d6"), Color("#3fae5a"),
+## One sprite per piece colour, built from assets/art/source/papa.jpg by tools/asset-pipeline/make_potatoes.gd.
+const POTATO_TEXTURES: Array[Texture2D] = [
+	preload("res://assets/art/potatoes/potato_red.png"),
+	preload("res://assets/art/potatoes/potato_yellow.png"),
+	preload("res://assets/art/potatoes/potato_purple.png"),
+	preload("res://assets/art/potatoes/potato_blue.png"),
 ]
 
 ## The level being played.
@@ -304,46 +307,26 @@ func _ellipse(center: Vector2, rx: float, ry: float, angle: float) -> PackedVect
 	return pts
 
 
-func _outline(pts: PackedVector2Array, color: Color, width: float) -> void:
-	var closed := pts.duplicate()
-	closed.append(pts[0])
-	draw_polyline(closed, color, width, true)
+
+## On-board size of a potato sprite at scale k.
+func _potato_size(c: int, k: float) -> Vector2:
+	var tex := POTATO_TEXTURES[c]
+	return Vector2(POTATO_HEIGHT * tex.get_width() / tex.get_height(), POTATO_HEIGHT) * k
 
 
-## Shape that tells colours apart without relying on hue (● ▲ ■ ★ ◆).
-func _symbol(c: int, p: Vector2, k: float, color: Color) -> void:
-	match c:
-		0:
-			draw_circle(p, 7.5 * k, color)
-		1:
-			draw_colored_polygon(PackedVector2Array([
-				p + Vector2(0, -9) * k, p + Vector2(8.5, 7) * k, p + Vector2(-8.5, 7) * k]), color)
-		2:
-			draw_rect(Rect2(p - Vector2(7, 7) * k, Vector2(14, 14) * k), color)
-		3:
-			var star := PackedVector2Array()
-			for i in 10:
-				var rad := (10.0 if i % 2 == 0 else 4.2) * k
-				var a := -PI / 2.0 + i * PI / 5.0
-				star.append(p + Vector2(cos(a), sin(a)) * rad)
-			draw_colored_polygon(star, color)
-		_:
-			draw_colored_polygon(PackedVector2Array([
-				p + Vector2(0, -9) * k, p + Vector2(8, 0) * k, p + Vector2(0, 9) * k, p + Vector2(-8, 0) * k]), color)
-
-
-func _potato(p: Vector2, a: float, c: int, k: float, lift: float) -> void:
+## Every piece is the same potato drawing; only its colour changes. Sprites stay
+## upright so the drawing's light (top-left) is the same all around the board.
+func _potato(p: Vector2, c: int, k: float, lift: float) -> void:
 	if k <= 0.01:
 		return
+	var tex := POTATO_TEXTURES[c]
 	if lift > 0.02:
-		draw_colored_polygon(_ellipse(p + Vector2(4, 6) * lift, POTATO_RX, POTATO_RY, a + PI / 2.0),
-				Color(20 / 255.0, 10 / 255.0, 0, 0.35 * lift))
-	k *= 1.0 + 0.12 * lift
+		var shadow := _potato_size(c, 1.0)
+		draw_texture_rect(tex, Rect2(p + Vector2(4, 6) * lift - shadow / 2.0, shadow), false,
+				Color(0.08, 0.04, 0, 0.35 * lift))
+	var sz := _potato_size(c, k * (1.0 + 0.12 * lift))
 	var q := p - Vector2(0, 5 * lift)
-	var body := _ellipse(q, POTATO_RX * k, POTATO_RY * k, a + PI / 2.0)
-	draw_colored_polygon(body, POTATO_COLORS[c])
-	_outline(body, Color("#2b1608"), 2.5)
-	_symbol(c, q + Vector2(0, 1), k, Color("#4a3200") if c == 1 else Color.WHITE)
+	draw_texture_rect(tex, Rect2(q - sz / 2.0, sz), false)
 
 
 func _draw() -> void:
@@ -395,14 +378,15 @@ func _draw() -> void:
 			var a := _ang(s) + (off * A if on_ring else 0.0)
 			var p := _pt(a, H + (r + 0.5) * W)
 			var col := AndenesGame.wrap_slot(s + roundi(off)) if on_ring else s
+			var c: int = board[r][s]
+			var half := _potato_size(c, 1.0) / 2.0
 			if glow.has(col):
-				draw_colored_polygon(_ellipse(p, POTATO_RX + 4, POTATO_RY + 4, a + PI / 2.0), Color.WHITE)
+				draw_colored_polygon(_ellipse(p, half.x + 5, half.y + 5, 0.0), Color.WHITE)
 			var grow := scale_cleared if cleared.has(s) else 1.0
 			if flash > 0.0 and cleared.has(s):
-				draw_colored_polygon(_ellipse(p, POTATO_RX + 6, POTATO_RY + 6, a + PI / 2.0),
-						Color(1, 1, 1, flash))
+				draw_colored_polygon(_ellipse(p, half.x + 7, half.y + 7, 0.0), Color(1, 1, 1, flash))
 			var lift := absf(sin(off * PI)) if on_ring else 0.0
-			_potato(p, a, board[r][s], grow, lift)
+			_potato(p, c, grow, lift)
 
 	# The house.
 	_disc(H, Color("#cdb893"))

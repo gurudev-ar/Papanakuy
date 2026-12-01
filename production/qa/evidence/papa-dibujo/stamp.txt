@@ -1,0 +1,6 @@
+Reviewed-Content-Hash: src/ui/board_view.gd a823ed564380ab43a12a9eff6b3e05862cdb9315
+Reviewed-Content-Hash: assets/art/potatoes/potato_red.png 2c5ea6bee4f385128934cd560bbbf3d3e305329a
+Reviewed-Content-Hash: assets/art/potatoes/potato_yellow.png dd06208abb17870c5af736dcccb640d1ae542903
+Reviewed-Content-Hash: assets/art/potatoes/potato_purple.png 4dc31bcb17cf8fc1c0a78122afa1f7bdb3f2a591
+Reviewed-Content-Hash: assets/art/potatoes/potato_blue.png 9a5aea489578b30632b6267dd9cc2473a3b68ef3
+Reviewed-Content-Hash: tools/asset-pipeline/make_potatoes.gd 7b5a09a699a3ecf607596093a27287837818631b

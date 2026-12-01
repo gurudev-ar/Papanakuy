@@ -1,0 +1,1 @@
+Reviewed-Content-Hash: src/ui/board_view.gd 25bbcfe990739527985078e83e648690b2541d70
