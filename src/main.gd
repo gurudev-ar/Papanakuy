@@ -12,6 +12,13 @@ const COL_OK := Color("#e9a926")
 const COL_URGENT := Color("#ff6b4a")
 ## Seconds left at which the clock turns red.
 const URGENT_SECONDS := 5.0
+## Layout for a 720x1560 base (Galaxy A17, 1080x2340 at x1.5; 1 unit ≈ 0.57 dp there).
+## Touch targets of 88 units ≈ 50 dp, above Android's 48 dp minimum.
+const TOUCH_HEIGHT := 88
+const SIDE_MARGIN := 18
+## Top/bottom margin when there is no cutout to avoid.
+const EDGE := 14
+const GAP := 12
 
 const HELP_TEXT := "[b]Arrastrá un anillo[/b] y soltalo: el giro se juega al instante.\n\n" \
 	+ "Si quedan [b]3 papas del mismo color en línea hacia afuera[/b] (una en cada anillo), desaparecen y suman puntos. " \
@@ -25,6 +32,7 @@ var _cfg: Dictionary
 var _level: int = 1
 var _card_mode: Card = Card.READY
 
+var _margin: MarginContainer
 var _board: BoardView
 var _chip_level: Label
 var _chip_score: Label
@@ -44,50 +52,49 @@ var _card_button: Button
 func _ready() -> void:
 	theme = _make_theme()
 	_cfg = AndenesGame.load_config(LEVELS_PATH)
-	var margin := MarginContainer.new()
-	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	for side: String in ["left", "right", "top", "bottom"]:
-		margin.add_theme_constant_override("margin_" + side, 16)
-	add_child(margin)
+	_margin = MarginContainer.new()
+	_margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(_margin)
 	var col := VBoxContainer.new()
-	col.add_theme_constant_override("separation", 10)
-	margin.add_child(col)
+	col.add_theme_constant_override("separation", GAP)
+	_margin.add_child(col)
 
 	var title := Label.new()
 	title.text = "🥔 Andenes"
-	title.add_theme_font_size_override("font_size", 32)
-	col.add_child(title)
+	title.add_theme_font_size_override("font_size", 38)
+	col.add_child(_pad(title))
 
 	var stats := HBoxContainer.new()
 	stats.add_theme_constant_override("separation", 8)
-	col.add_child(stats)
+	col.add_child(_pad(stats))
 	_chip_level = _chip(stats)
 	_chip_score = _chip(stats)
 	_chip_score.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_chip_time = _chip(stats)
-	_chip_time.custom_minimum_size = Vector2(110, 0)
+	_chip_time.custom_minimum_size = Vector2(130, 0)
 
 	_bar = ProgressBar.new()
 	_bar.show_percentage = false
-	_bar.custom_minimum_size = Vector2(0, 14)
-	_bar.add_theme_stylebox_override("background", _box(COL_CHIP, 7, 0))
-	_bar.add_theme_stylebox_override("fill", _box(COL_OK, 7, 0))
-	col.add_child(_bar)
+	_bar.custom_minimum_size = Vector2(0, 16)
+	_bar.add_theme_stylebox_override("background", _box(COL_CHIP, 8, 0))
+	_bar.add_theme_stylebox_override("fill", _box(COL_OK, 8, 0))
+	col.add_child(_pad(_bar))
 
+	# The board spans the full width; the extra height of tall phones goes around it.
 	_board = BoardView.new()
 	_board.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_board.custom_minimum_size = Vector2(0, 420)
+	_board.custom_minimum_size = Vector2(0, 560)
 	col.add_child(_board)
 
 	var msg_panel := PanelContainer.new()
-	msg_panel.add_theme_stylebox_override("panel", _box(COL_TEXT, 8, 10))
+	msg_panel.add_theme_stylebox_override("panel", _box(COL_TEXT, 10, 12))
 	_msg = Label.new()
 	_msg.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_msg.custom_minimum_size = Vector2(0, 64)
+	_msg.custom_minimum_size = Vector2(0, 72)
 	_msg.add_theme_color_override("font_color", COL_BG)
-	_msg.add_theme_font_size_override("font_size", 22)
+	_msg.add_theme_font_size_override("font_size", 26)
 	msg_panel.add_child(_msg)
-	col.add_child(msg_panel)
+	col.add_child(_pad(msg_panel))
 
 	var row := _row(col)
 	_btn_left = _button(row, "↺ Girar", 1.0, func() -> void: _board.turn_by(-1))
@@ -103,13 +110,37 @@ func _ready() -> void:
 	_help.fit_content = true
 	_help.text = HELP_TEXT
 	_help.visible = false
-	col.add_child(_help)
+	col.add_child(_pad(_help))
 	help_toggle.toggled.connect(func(on: bool) -> void: _help.visible = on)
 
 	_build_card()
+	_apply_safe_area()
+	get_viewport().size_changed.connect(_apply_safe_area)
 	_board.state_changed.connect(_refresh)
 	_board.level_ended.connect(_on_level_ended)
 	_load_level(1)
+
+
+## Keeps the HUD clear of the camera cutout and rounded corners on phones.
+## On desktop the window is the screen, so only the base margin applies.
+func _apply_safe_area() -> void:
+	var top := EDGE
+	var bottom := EDGE
+	var left := 0
+	var right := 0
+	if OS.has_feature("mobile"):
+		var screen := DisplayServer.screen_get_size()
+		var safe := DisplayServer.get_display_safe_area()
+		if screen.x > 0 and safe.size.x > 0:
+			var k := get_viewport_rect().size.x / float(screen.x)
+			top = maxi(EDGE, ceili(safe.position.y * k) + 4)
+			bottom = maxi(EDGE, ceili((screen.y - safe.end.y) * k) + 4)
+			left = ceili(safe.position.x * k)
+			right = ceili((screen.x - safe.end.x) * k)
+	_margin.add_theme_constant_override("margin_top", top)
+	_margin.add_theme_constant_override("margin_bottom", bottom)
+	_margin.add_theme_constant_override("margin_left", left)
+	_margin.add_theme_constant_override("margin_right", right)
 
 
 func _process(_delta: float) -> void:
@@ -196,7 +227,7 @@ func _build_card() -> void:
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_card.add_child(center)
 	var panel := PanelContainer.new()
-	panel.custom_minimum_size = Vector2(560, 0)
+	panel.custom_minimum_size = Vector2(620, 0)
 	panel.add_theme_stylebox_override("panel", _box(COL_CHIP, 16, 28))
 	center.add_child(panel)
 	var box := VBoxContainer.new()
@@ -204,14 +235,14 @@ func _build_card() -> void:
 	panel.add_child(box)
 	_card_title = Label.new()
 	_card_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_card_title.add_theme_font_size_override("font_size", 40)
+	_card_title.add_theme_font_size_override("font_size", 46)
 	box.add_child(_card_title)
 	_card_body = Label.new()
 	_card_body.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_card_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.add_child(_card_body)
 	_card_button = Button.new()
-	_card_button.custom_minimum_size = Vector2(0, 72)
+	_card_button.custom_minimum_size = Vector2(0, TOUCH_HEIGHT + 8)
 	_card_button.pressed.connect(_on_card_button)
 	_style_ok(_card_button)
 	box.add_child(_card_button)
@@ -225,16 +256,26 @@ func _chip(parent: Control) -> Label:
 	return chip
 
 
+## Wraps a control with the side margin (the board alone goes edge to edge).
+func _pad(c: Control) -> MarginContainer:
+	var m := MarginContainer.new()
+	m.add_theme_constant_override("margin_left", SIDE_MARGIN)
+	m.add_theme_constant_override("margin_right", SIDE_MARGIN)
+	m.add_child(c)
+	return m
+
+
 func _row(parent: Control) -> HBoxContainer:
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 8)
-	parent.add_child(row)
+	row.add_theme_constant_override("separation", 10)
+	parent.add_child(_pad(row))
 	return row
 
 
 func _button(parent: Control, text: String, ratio: float, action: Callable) -> Button:
 	var btn := Button.new()
 	btn.text = text
+	btn.custom_minimum_size = Vector2(0, TOUCH_HEIGHT)
 	btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	btn.size_flags_stretch_ratio = ratio
 	if action.is_valid():
@@ -261,7 +302,7 @@ func _style_ok(btn: Button) -> void:
 
 func _make_theme() -> Theme:
 	var t := Theme.new()
-	t.default_font_size = 24
+	t.default_font_size = 28
 	t.set_color("font_color", "Label", COL_TEXT)
 	t.set_stylebox("normal", "Button", _box(COL_BUTTON, 10, 14))
 	t.set_stylebox("hover", "Button", _box(COL_BUTTON.lightened(0.1), 10, 14))

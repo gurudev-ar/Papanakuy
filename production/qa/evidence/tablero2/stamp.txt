@@ -1,0 +1,6 @@
+Reviewed-Content-Hash: src/ui/board_view.gd afecf03b877078c2f44f19c5c8a922e61730865a
+Reviewed-Content-Hash: tools/asset-pipeline/make_board.gd 5d5a5ebe1cf0f9edb735091cd83c6fd3f7b02dcb
+Reviewed-Content-Hash: assets/art/board/board_frame.png 027dda756869ee6bc6d45c202e19c5dca2aab59b
+Reviewed-Content-Hash: assets/art/board/dirt_ring_0.png 530ae32c1d1da5dbf96ea032ae6d347561b6ebf1
+Reviewed-Content-Hash: assets/art/board/dirt_ring_1.png e10b4cd6fabcd596020a3b657da305d41a47f3fe
+Reviewed-Content-Hash: assets/art/board/dirt_ring_2.png 3c90194022acc45114c8195d2529601e60affeba

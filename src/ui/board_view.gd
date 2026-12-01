@@ -18,12 +18,25 @@ const R := AndenesGame.RINGS
 ## Logical drawing space (the model's 720x720 canvas), scaled to fit.
 const SIDE := 720.0
 const C := 360.0
-## House radius and terrace width.
-const H := 90.0
-const W := 76.0
 const A := TAU / S
+## Board art (tools/asset-pipeline/make_board.gd from assets/art/source/Tablero2.jpg).
+## The art is measured in source pixels; ART_SCALE maps it to the 720 logical space.
+const FRAME_TEXTURE: Texture2D = preload("res://assets/art/board/board_frame.png")
+const DIRT_TEXTURES: Array[Texture2D] = [
+	preload("res://assets/art/board/dirt_ring_0.png"),
+	preload("res://assets/art/board/dirt_ring_1.png"),
+	preload("res://assets/art/board/dirt_ring_2.png"),
+]
+## Half side of board_frame.png in source px, and its half side on screen (logical).
+const FRAME_SRC_HALF := 482.0
+const FRAME_HALF := 356.0
+const ART_SCALE := FRAME_HALF / FRAME_SRC_HALF
+## Inner/outer radius of each dirt terrace in source px (same values as make_board.gd).
+const BANDS_SRC: Array[Vector2] = [Vector2(114, 201), Vector2(211, 294), Vector2(307, 398)]
+## The selected terrace is drawn a little lighter.
+const SELECTED_TINT := Color(1.18, 1.14, 1.08)
 ## On-board potato height; width follows the sprite's aspect.
-const POTATO_HEIGHT := 62.0
+const POTATO_HEIGHT := 52.0
 ## Animation timings, seconds.
 const CLEAR_SECONDS := 0.28
 const FILL_SECONDS := 0.22
@@ -52,6 +65,8 @@ var _spin: Dictionary = {}
 var _anim: Dictionary = {}
 var _ended_reported := false
 var _base := Transform2D.IDENTITY
+## Total turn of each terrace's dirt, in slots, so its texture never jumps back.
+var _ring_turn: Array[float] = [0.0, 0.0, 0.0]
 
 
 func _ready() -> void:
@@ -68,6 +83,7 @@ func start_level(cfg: Dictionary, level: int) -> void:
 	_ended_reported = false
 	off = 0.0
 	ring = 0
+	_ring_turn = [0.0, 0.0, 0.0]
 	game = AndenesGame.new(cfg, level, _rng)
 	note = "Arrastrá un anillo y soltalo. 3 papas iguales en línea hacia afuera desaparecen."
 	state_changed.emit()
@@ -114,6 +130,7 @@ func commit() -> void:
 	if is_busy():
 		return
 	var k := norm()
+	_ring_turn[ring] = fposmod(_ring_turn[ring] + roundf(off), S)
 	off = 0.0
 	if k == 0:
 		state_changed.emit()
@@ -225,8 +242,8 @@ func _pointer_down(pos: Vector2) -> void:
 	if is_busy() or not _drag.is_empty():
 		return
 	var p := _polar(pos)
-	var r := floori((p.y - H) / W)
-	if r < 0 or r >= R:
+	var r := _ring_at(p.y)
+	if r < 0:
 		return
 	ring = r
 	off = 0.0
@@ -284,8 +301,25 @@ func _ang(s: float) -> float:
 	return -PI / 2.0 + (s + 0.5) * A
 
 
-func _disc(r: float, c: Color) -> void:
-	draw_circle(Vector2(C, C), r, c)
+## Inner and outer radius (logical) of terrace r.
+func _band(r: int) -> Vector2:
+	return BANDS_SRC[r] * ART_SCALE
+
+
+## Radius (logical) where the potatoes of terrace r sit.
+func _ring_mid(r: int) -> float:
+	var b := _band(r)
+	return (b.x + b.y) / 2.0
+
+
+## Terrace under logical radius d (walls go to the nearest terrace), or -1.
+func _ring_at(d: float) -> int:
+	if d < _band(0).x or d > _band(R - 1).y + 12.0:
+		return -1
+	for r in range(R - 1):
+		if d < (_band(r).y + _band(r + 1).x) / 2.0:
+			return r
+	return R - 1
 
 
 func _text(t: String, p: Vector2, font_size: int, color: Color) -> void:
@@ -360,23 +394,23 @@ func _draw() -> void:
 			board = st["board"]
 			scale_cleared = 1.0 - pow(1.0 - p, 3.0)
 
-	_disc(358, Color("#4a3423"))
-	for r in range(R - 1, -1, -1):
-		_disc(H + (r + 1) * W, Color("#cdb893"))
-		_disc(H + (r + 1) * W - 4, Color("#8c6a45") if r == ring and not animating else Color("#6f5337"))
-
-	# Cell separators turn with their ring.
+	# Dirt terraces turn with their ring (with the cell lines); walls and house stay.
 	for r in R:
-		var rot := off * A if turning and r == ring else 0.0
-		for s in S:
-			var a := -PI / 2.0 + s * A + rot
-			draw_line(_pt(a, H + r * W + 4), _pt(a, H + (r + 1) * W - 6), Color("#4a3423"), 3.0, true)
+		var turn := _ring_turn[r] + (off if turning and r == ring else 0.0)
+		var tex := DIRT_TEXTURES[r]
+		var half := Vector2(tex.get_size()) * ART_SCALE / 2.0
+		draw_set_transform_matrix(_base * Transform2D(turn * A, Vector2(C, C)))
+		draw_texture_rect(tex, Rect2(-half, half * 2.0), false,
+				SELECTED_TINT if r == ring and not animating else Color.WHITE)
+	draw_set_transform_matrix(_base)
+	draw_texture_rect(FRAME_TEXTURE, Rect2(Vector2(C, C) - Vector2(FRAME_HALF, FRAME_HALF),
+			Vector2(FRAME_HALF, FRAME_HALF) * 2.0), false)
 
 	for r in R:
 		for s in S:
 			var on_ring := turning and r == ring
 			var a := _ang(s) + (off * A if on_ring else 0.0)
-			var p := _pt(a, H + (r + 0.5) * W)
+			var p := _pt(a, _ring_mid(r))
 			var col := AndenesGame.wrap_slot(s + roundi(off)) if on_ring else s
 			var c: int = board[r][s]
 			var half := _potato_size(c, 1.0) / 2.0
@@ -388,13 +422,6 @@ func _draw() -> void:
 			var lift := absf(sin(off * PI)) if on_ring else 0.0
 			_potato(p, c, grow, lift)
 
-	# The house.
-	_disc(H, Color("#cdb893"))
-	_disc(H - 6, Color("#d9a85b"))
-	draw_rect(Rect2(C - 32, C - 6, 64, 40), Color("#9a8268"))
-	draw_colored_polygon(PackedVector2Array([Vector2(C - 46, C - 4), Vector2(C, C - 46), Vector2(C + 46, C - 4)]), Color("#b8572f"))
-	draw_rect(Rect2(C - 9, C + 10, 18, 24), Color("#3a2616"))
-
 	# Points rising from each cleared column.
 	if animating and _anim["phase"] == 0:
 		var st: Dictionary = _anim["steps"][_anim["i"]]
@@ -404,4 +431,4 @@ func _draw() -> void:
 			var label := "+%d" % per_col
 			if int(st["chain"]) > 1:
 				label += " ×%d" % int(st["chain"])
-			_text(label, _pt(_ang(s), H + 3 * W + 14 + rise), 26, Color("#ffe27a"))
+			_text(label, _pt(_ang(s), _band(R - 1).y + 14 + rise), 26, Color("#ffe27a"))
