@@ -19,6 +19,8 @@ const SIDE_MARGIN := 18
 ## Top/bottom margin when there is no cutout to avoid.
 const EDGE := 14
 const GAP := 12
+## Desktop: free space kept between the window and the screen edges, in pixels.
+const WINDOW_SCREEN_GAP := 8
 
 const HELP_TEXT := "[b]Arrastrá un anillo[/b] y soltalo: el giro se juega al instante.\n\n" \
 	+ "Si quedan [b]3 papas del mismo color en línea hacia afuera[/b] (una en cada anillo), desaparecen y suman puntos. " \
@@ -114,11 +116,34 @@ func _ready() -> void:
 	help_toggle.toggled.connect(func(on: bool) -> void: _help.visible = on)
 
 	_build_card()
+	_fit_window_to_screen.call_deferred()
 	_apply_safe_area()
 	get_viewport().size_changed.connect(_apply_safe_area)
 	_board.state_changed.connect(_refresh)
 	_board.level_ended.connect(_on_level_ended)
 	_load_level(1)
+
+
+## Desktop only: shrinks the window (keeping its aspect) so that it, title bar
+## included, fits the usable area of the screen it opened on, then centers it.
+## The 390x845 override in project.godot does not fit a 1366x768 TV.
+func _fit_window_to_screen() -> void:
+	if OS.has_feature("mobile") or DisplayServer.get_name() == "headless":
+		return
+	if Engine.is_embedded_in_editor():
+		return
+	var win := get_window()
+	if win.mode != Window.MODE_WINDOWED:
+		return
+	var usable := DisplayServer.screen_get_usable_rect(win.current_screen)
+	var outer_pos := DisplayServer.window_get_position_with_decorations()
+	var frame := DisplayServer.window_get_size_with_decorations() - win.size
+	var room := Vector2(usable.size - frame) - Vector2(WINDOW_SCREEN_GAP, WINDOW_SCREEN_GAP) * 2.0
+	var k := minf(1.0, minf(room.x / win.size.x, room.y / win.size.y))
+	var target := Vector2i((Vector2(win.size) * k).floor())
+	var client_offset := win.position - outer_pos
+	win.size = target
+	win.position = usable.position + (usable.size - target - frame) / 2 + client_offset
 
 
 ## Keeps the HUD clear of the camera cutout and rounded corners on phones.
