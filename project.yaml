@@ -49,8 +49,8 @@ naming:
   scenes: snake_case
 
 commands:
-  # build: no export preset yet — set to the Android preset once export_presets.cfg exists
-  build: "[TO BE CONFIGURED]"
+  # build: debug APK, signed with the editor debug keystore (preset in export_presets.cfg)
+  build: '"C:/Users/Usuario/Godot/Godot.exe" --headless --path . --export-debug "Android" build/android/andenes-debug.apk'
   # test: no test framework chosen yet (user deferred) — set via /test-setup
   test: "[TO BE CONFIGURED]"
   run: '"C:/Users/Usuario/Godot/Godot.exe" --path . --windowed --resolution 1280x720'

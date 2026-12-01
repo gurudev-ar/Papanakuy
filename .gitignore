@@ -66,7 +66,12 @@ dist/
 # Keep this un-ignore, or run `godot --headless --import` once after cloning.
 !**/.godot/global_script_class_cache.cfg
 *.translation
-export_presets.cfg
+# export_presets.cfg is tracked: Godot 4 keeps keystore passwords in
+# .godot/export_credentials.cfg (ignored above), not in the preset file.
+# Exported packages anywhere in the tree stay out of git.
+*.apk
+*.apk.idsig
+*.aab
 # Uncomment if using Godot:
 # *.import
 
