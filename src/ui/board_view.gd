@@ -12,6 +12,10 @@ extends Control
 signal state_changed
 ## Emitted once when the level is won or lost and no animation is running.
 signal level_ended
+## Emitted each time the moving ring passes one slot (drag, buttons or keys).
+signal ring_stepped
+## Emitted when a line clears; `cascade` is 0 for the first line of a move.
+signal line_cleared(cascade: int)
 
 const S := AndenesGame.SLOTS
 const R := AndenesGame.RINGS
@@ -67,6 +71,8 @@ var _ended_reported := false
 var _base := Transform2D.IDENTITY
 ## Total turn of each terrace's dirt, in slots, so its texture never jumps back.
 var _ring_turn: Array[float] = [0.0, 0.0, 0.0]
+## Slot the moving ring was last on, to emit ring_stepped once per slot.
+var _last_step := 0
 
 
 func _ready() -> void:
@@ -148,6 +154,7 @@ func commit() -> void:
 		if steps.size() > 1:
 			note += " Cascada ×%d." % steps.size()
 		_anim = {"steps": steps, "before": res["board"], "i": 0, "phase": 0, "t": 0.0}
+		line_cleared.emit(0)
 	if res["shuffled"]:
 		note += " Sin jugadas posibles: el tablero se mezcló."
 	state_changed.emit()
@@ -191,6 +198,8 @@ func _advance_anim(delta: float) -> void:
 	if _anim["i"] >= steps.size():
 		_anim = {}
 		state_changed.emit()
+	else:
+		line_cleared.emit(_anim["i"])
 
 
 func _spin_to(to: float, done: Callable = Callable()) -> void:
@@ -198,6 +207,7 @@ func _spin_to(to: float, done: Callable = Callable()) -> void:
 		"from": off, "to": to, "t0": Time.get_ticks_msec(),
 		"dur": minf(450.0, 140.0 + absf(to - off) * 90.0), "done": done,
 	}
+	_last_step = roundi(off)
 	state_changed.emit()
 
 
@@ -208,6 +218,8 @@ func _advance_spin() -> void:
 	off = from + (to - from) * (1.0 - pow(1.0 - p, 3.0))
 	if p >= 1.0:
 		off = to
+	_check_step()
+	if p >= 1.0:
 		var done: Callable = _spin["done"]
 		_spin = {}
 		if done.is_valid():
@@ -247,6 +259,7 @@ func _pointer_down(pos: Vector2) -> void:
 		return
 	ring = r
 	off = 0.0
+	_last_step = 0
 	_drag = {"last": p.x, "moved": false}
 	state_changed.emit()
 
@@ -262,6 +275,16 @@ func _pointer_move(pos: Vector2) -> void:
 	off += d / A
 	if absf(off) > 0.3:
 		_drag["moved"] = true
+	_check_step()
+
+
+## Emits ring_stepped when the moving ring reaches a new slot. _last_step is
+## synced at the start of each drag and spin, so resets of `off` never click.
+func _check_step() -> void:
+	var s := roundi(off)
+	if s != _last_step:
+		_last_step = s
+		ring_stepped.emit()
 
 
 func _pointer_up() -> void:
