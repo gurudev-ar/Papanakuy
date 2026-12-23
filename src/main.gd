@@ -27,22 +27,19 @@ const WINDOW_SCREEN_GAP := 8
 
 ## Filled with the values of the level file by _help_text().
 const HELP_TEXT := "[b]Arrastrá un anillo[/b] y soltalo: el giro se juega al instante.\n\n" \
-	+ "Si quedan [b]3 papas del mismo color en línea hacia afuera[/b] (una en cada anillo), desaparecen y suman puntos. " \
+	+ "Si quedan [b]3 papas del mismo color en línea hacia afuera[/b] (una en cada anillo), desaparecen. " \
 	+ "Las papas nuevas que aparecen pueden formar otra línea: es una [b]cascada[/b] y vale el doble, el triple…\n\n" \
 	+ "Llegá a la meta de puntos antes de que se apague el reloj, que arranca en [b]{time} segundos[/b]. Son {levels} niveles.\n\n" \
-	+ "[b]☀ Hanan[/b] (mitad de arriba): {hanan} puntos por papa y [b]+{bonus} s[/b] por línea.\n" \
-	+ "[b]☾ Hurin[/b] (mitad de abajo): {hurin} puntos por papa, sin tiempo extra.\n\n" \
-	+ "[b]Modo Solsticios[/b] (de prueba): solo suma la línea en el rayo dorado. El rayo salta cada {ray} s, o antes si lo acertás, y parpadea cuando está por irse. Las demás líneas se borran igual y sirven para acomodar el tablero.\n\n" \
-	+ "[b]Anillos unidos:[/b] Cayao (afuera) gira solo. Payan (medio) arrastra un paso a Cayao. Collana (adentro) hace girar a los otros dos un paso al revés.\n\n" \
-	+ "[b]✨ Huaca[/b] (modo normal): una papa marcada en el anillo de afuera. Si borrás su radio, tiñe de ese color las papas interiores de los dos radios vecinos: completalos girando Cayao.\n\n" \
+	+ "[b]Rayo dorado:[/b] solo las líneas en él dan puntos. Cualquier línea recarga el reloj, hasta el máximo de {time} s: [b]+{bonus} s[/b] en el rayo y [b]+{line} s[/b] fuera. Hay uno solo, cambia de lugar cada {ray} s o al acertarlo, y se va oscureciendo. [b]Si hacés la línea cuando ya está oscuro[/b] (últimos {dark} s), no suma puntos ni tiempo y quedás trabado {stun} s.\n\n" \
+	+ "[b]☀ Hanan[/b] (mitad de arriba): {hanan} puntos por papa.\n" \
+	+ "[b]☾ Hurin[/b] (mitad de abajo): {hurin} puntos por papa.\n\n" \
+	+ "[b]✨ Huaca:[/b] una papa marcada en el anillo de afuera. Si borrás su radio, tiñe de ese color las papas interiores de los dos radios vecinos: completalos girando Cayao.\n\n" \
 	+ "Con botones: elegí el anillo y girá un lugar por vez."
 
 enum Card { READY, NEXT, RETRY, RESTART }
 
 var _cfg: Dictionary
 var _level: int = 1
-## True while playing the solstice test mode.
-var _solstice := false
 var _card_mode: Card = Card.READY
 
 var _margin: MarginContainer
@@ -63,9 +60,6 @@ var _card: Control
 var _card_title: Label
 var _card_body: Label
 var _card_button: Button
-## Switches mode from the start card, which covers the button under the board.
-var _card_mode_button: Button
-var _mode_toggle: Button
 
 
 func _ready() -> void:
@@ -133,12 +127,6 @@ func _ready() -> void:
 	_button(row2, "Reintentar nivel", 1.0, func() -> void: _load_level(_level))
 	var help_toggle := _button(row2, "Cómo se juega ▾", 1.0, Callable())
 	help_toggle.toggle_mode = true
-	_mode_toggle = _button(_row(col), _mode_label(), 1.0, Callable())
-	_mode_toggle.toggle_mode = true
-	_mode_toggle.toggled.connect(func(on: bool) -> void:
-		_solstice = on
-		_mode_toggle.text = _mode_label()
-		_load_level(1))
 
 	_help = RichTextLabel.new()
 	_help.bbcode_enabled = true
@@ -176,8 +164,8 @@ func _help_text() -> String:
 	return HELP_TEXT.format({
 		"time": int(_cfg["time_seconds"]), "levels": _cfg["levels"].size(),
 		"hanan": int(_cfg["hanan_points_per_potato"]), "hurin": int(_cfg["hurin_points_per_potato"]),
-		"bonus": int(_cfg["hanan_seconds_per_line"]),
-		"ray": int(_cfg["solstice"]["ray_seconds"]),
+		"bonus": int(_cfg["ray_time_bonus"]), "line": int(_cfg["line_time_bonus"]),
+		"dark": int(_cfg["ray_dark_seconds"]), "stun": int(_cfg["paralysis_seconds"]), "ray": int(_cfg["ray_seconds"]),
 	})
 
 
@@ -242,26 +230,10 @@ func _process(_delta: float) -> void:
 
 func _load_level(level: int) -> void:
 	_level = level
-	_board.start_level(_mode_cfg(), level)
-	var title := "Nivel %d" % level
-	var body := "Meta: %d puntos. El ciclo arranca en %d segundos." % [_board.game.target, int(_board.game.time_limit)]
-	if _solstice:
-		title = "Solsticios %d" % level
-		body += " Solo suma la línea en el rayo dorado."
-	_show_card(Card.READY, title, body, "Jugar")
-
-
-func _mode_label() -> String:
-	return "Volver al modo normal" if _solstice else "☀ Probar modo Solsticios"
-
-
-## The level file, with the solstice overrides when that mode is on.
-func _mode_cfg() -> Dictionary:
-	if not _solstice:
-		return _cfg
-	var cfg := _cfg.duplicate()
-	cfg.merge(_cfg["solstice"], true)
-	return cfg
+	_board.start_level(_cfg, level)
+	_show_card(Card.READY, "Nivel %d" % level,
+			"Meta: %d puntos. El reloj arranca en %d segundos y cada línea lo recarga. Solo puntúa el rayo dorado."
+			% [_board.game.target, int(_board.game.time_limit)], "Jugar")
 
 
 func _on_level_ended() -> void:
@@ -296,8 +268,6 @@ func _show_card(mode: Card, title: String, body: String, button: String) -> void
 	_card_title.text = title
 	_card_body.text = body
 	_card_button.text = button
-	_card_mode_button.text = _mode_label()
-	_card_mode_button.visible = mode == Card.READY
 	_card.visible = true
 	_card_button.grab_focus()
 
@@ -350,10 +320,6 @@ func _build_card() -> void:
 	_card_button.pressed.connect(_on_card_button)
 	_style_ok(_card_button)
 	box.add_child(_card_button)
-	_card_mode_button = Button.new()
-	_card_mode_button.custom_minimum_size = Vector2(0, TOUCH_HEIGHT)
-	_card_mode_button.pressed.connect(func() -> void: _mode_toggle.button_pressed = not _solstice)
-	box.add_child(_card_mode_button)
 
 
 func _chip(parent: Control) -> Label:

@@ -3,16 +3,12 @@
 	"colors": 4,
 	"hanan_points_per_potato": 10,
 	"hurin_points_per_potato": 30,
-	"hanan_seconds_per_line": 4,
-	"payan_drags_cayao": 1,
-	"collana_drags_others": -1,
+	"ray_seconds": 6,
+	"ray_dark_seconds": 2,
+	"paralysis_seconds": 2,
+	"ray_time_bonus": 8,
+	"line_time_bonus": 4,
 	"huaca_chance": 0.35,
-	"solstice": {
-		"ray_seconds": 6,
-		"huaca_chance": 0,
-		"ray_warning_seconds": 2,
-		"levels": [{"target": 300}, {"target": 600}, {"target": 900}]
-	},
 	"levels": [
 		{
 			"target": 500

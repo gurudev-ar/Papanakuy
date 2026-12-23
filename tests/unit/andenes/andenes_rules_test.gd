@@ -5,7 +5,7 @@ extends SceneTree
 const CFG := {
 	"time_seconds": 37, "colors": 4,
 	"hanan_points_per_potato": 10, "hurin_points_per_potato": 30,
-	"hanan_seconds_per_line": 4,
+	"ray_time_bonus": 8, "line_time_bonus": 4,
 	"levels": [{"target": 100000}],
 }
 
@@ -14,18 +14,18 @@ var _failures := 0
 
 func _init() -> void:
 	test_halves_split_six_and_six()
-	test_hanan_line_gives_few_points_and_time()
-	test_hurin_line_gives_many_points_and_no_time()
+	test_line_on_the_ray_adds_time()
+	test_line_outside_the_ray_gives_time_without_points()
 	test_clock_never_exceeds_cap()
 	test_move_without_line_adds_nothing()
-	test_solstice_only_marked_columns_score()
 	test_moving_ray_is_one_reachable_column()
 	test_moving_ray_jumps_when_time_runs_out()
 	test_moving_ray_scores_and_jumps_when_hit()
-	test_linked_rings_move_together()
-	test_turning_collana_can_still_make_a_line()
 	test_huaca_paints_neighbours()
 	test_huaca_travels_with_cayao()
+	test_line_on_the_dark_ray_is_punished()
+	test_line_on_the_bright_ray_is_not_punished()
+	test_paralysis_blocks_moves_then_ends()
 	print("andenes rules: %s" % ("OK" if _failures == 0 else "%d FAILED" % _failures))
 	quit(1 if _failures > 0 else 0)
 
@@ -38,23 +38,26 @@ func test_halves_split_six_and_six() -> void:
 	_check(upper == [0, 1, 2, 9, 10, 11], "halves: %s" % str(upper))
 
 
-func test_hanan_line_gives_few_points_and_time() -> void:
-	var res := _rigged(0, 20.0).play(0, 1)
-	_check(_points_of(res, 0) == 30, "hanan points")
-	_check(res["seconds"] >= 4.0, "hanan time: %s" % res["seconds"])
-
-
-func test_hurin_line_gives_many_points_and_no_time() -> void:
-	var res := _rigged(5, 20.0).play(0, 1)
+func test_line_on_the_ray_adds_time() -> void:
+	var game := _rigged(5, 20.0)
+	game.ray_column = 5
+	var res := game.play(0, 1)
 	_check(_points_of(res, 5) == 90, "hurin points")
-	# Random cascades may add Hanan time; a move without cascade must not.
-	if res["steps"].size() == 1:
-		_check(res["seconds"] == 0.0, "hurin time: %s" % res["seconds"])
+	_check(res["seconds"] >= 8.0, "ray time: %s" % res["seconds"])
+
+
+func test_line_outside_the_ray_gives_time_without_points() -> void:
+	var game := _rigged(0, 20.0)
+	game.ray_column = 6
+	var res := game.play(0, 1)
+	_check(_points_of(res, 0) == 0, "no points outside the ray")
+	_check(res["seconds"] >= 4.0, "line time: %s" % res["seconds"])
 
 
 func test_clock_never_exceeds_cap() -> void:
-	var res := _rigged(0, 36.0).play(0, 1)
-	_check(is_equal_approx(res["seconds"], 1.0), "cap: %s" % res["seconds"])
+	var game := _rigged(0, 36.0)
+	game.ray_column = 0
+	_check(is_equal_approx(game.play(0, 1)["seconds"], 1.0), "cap")
 
 
 func test_move_without_line_adds_nothing() -> void:
@@ -63,39 +66,26 @@ func test_move_without_line_adds_nothing() -> void:
 	_check(res["steps"].is_empty() and res["seconds"] == 0.0 and game.score == 0, "no line")
 
 
-func test_solstice_only_marked_columns_score() -> void:
-	var marked: Array = [1, 4, 7, 10]
-	var game := _rigged(4, 20.0)
-	game.target_columns.assign(marked)
-	_check(_points_of(game.play(0, 1), 4) == 90, "marked column scores")
-	game = _rigged(0, 20.0)
-	game.target_columns.assign(marked)
-	var res := game.play(0, 1)
-	_check(_points_of(res, 0) == 0, "unmarked column clears without points")
-	_check(res["seconds"] >= 4.0, "unmarked Hanan line still adds time")
-
-
 func test_moving_ray_is_one_reachable_column() -> void:
 	for seed_value in 50:
 		var game := _ray_game(seed_value)
-		_check(game.target_columns.size() == 1
-				and game.reachable_columns().has(game.target_columns[0]), "ray %d" % seed_value)
+		_check(game.reachable_columns().has(game.ray_column), "ray %d" % seed_value)
 
 
 func test_moving_ray_jumps_when_time_runs_out() -> void:
 	var game := _ray_game(3)
-	var first := game.target_columns[0]
+	var first := game.ray_column
 	game.tick(5.9)
-	_check(game.target_columns[0] == first, "ray stays")
+	_check(game.ray_column == first, "ray stays")
 	game.tick(0.2)
-	_check(game.target_columns[0] != first or game.reachable_columns().size() == 1, "ray jumps")
+	_check(game.ray_column != first or game.reachable_columns().size() == 1, "ray jumps")
 	_check(game.ray_left == 6.0, "ray timer restarts")
 
 
 func test_moving_ray_scores_and_jumps_when_hit() -> void:
 	var game := _rigged(4, 20.0)
 	game.ray_seconds = 6.0
-	game.target_columns.assign([4])
+	game.ray_column = 4
 	game.ray_left = 1.0
 	_check(_points_of(game.play(0, 1), 4) == 90, "ray scores")
 	_check(game.ray_left == 6.0, "ray moved after the hit")
@@ -111,24 +101,6 @@ func _ray_game(seed_value: int) -> AndenesGame:
 	return game
 
 
-func test_linked_rings_move_together() -> void:
-	var game := _rigged(5, 30.0)
-	game.payan_drags_cayao = 1
-	game.collana_drags_others = -1
-	_check(game.ring_shifts(2, 3) == [0, 0, 3], "cayao alone")
-	_check(game.ring_shifts(1, 3) == [0, 3, 1], "payan drags cayao")
-	_check(game.ring_shifts(1, 11) == [0, 11, -1], "drag follows direction")
-	_check(game.ring_shifts(0, 2) == [2, -1, -1], "collana drags both")
-
-
-func test_turning_collana_can_still_make_a_line() -> void:
-	var game := _rigged(5, 30.0)
-	game.collana_drags_others = -1
-	for k in [1, 11]:
-		var shifts := game.ring_shifts(0, k)
-		_check(posmod(shifts[0] - shifts[1], AndenesGame.SLOTS) != 0, "relative turn %d" % k)
-
-
 func test_huaca_paints_neighbours() -> void:
 	var game := _rigged(5, 30.0)
 	game.huaca_slot = 5
@@ -141,8 +113,44 @@ func test_huaca_paints_neighbours() -> void:
 func test_huaca_travels_with_cayao() -> void:
 	var game := _rigged(5, 30.0)
 	game.huaca_slot = 2
+	game.play(0, 3)
+	_check(game.huaca_slot == 2 or game.huaca_slot == -1, "other rings leave it")
+	game.huaca_slot = 2
 	game.play(2, 3)
 	_check(game.huaca_slot == 5 or game.huaca_slot == -1, "huaca moved: %d" % game.huaca_slot)
+
+
+func test_line_on_the_dark_ray_is_punished() -> void:
+	var game := _dark_ray_game(1.5)
+	var res := game.play(0, 1)
+	_check(res["penalty"] and _points_of(res, 5) == 0, "dark line pays nothing")
+	if res["steps"].size() == 1:
+		_check(res["seconds"] == 0.0, "dark line adds no time: %s" % res["seconds"])
+
+
+func test_line_on_the_bright_ray_is_not_punished() -> void:
+	var game := _dark_ray_game(4.0)
+	var res := game.play(0, 1)
+	_check(not res["penalty"] and _points_of(res, 5) == 90 and not game.is_stunned(), "bright line")
+
+
+func test_paralysis_blocks_moves_then_ends() -> void:
+	var game := _dark_ray_game(1.5)
+	game.play(0, 1)
+	_check(game.is_stunned() and game.play(0, 1).is_empty(), "moves blocked")
+	game.tick(2.1)
+	_check(not game.is_stunned() and not game.play(0, 1).is_empty(), "moves again")
+
+
+## A game whose ray sits on the column that one turn lines up.
+func _dark_ray_game(ray_left: float) -> AndenesGame:
+	var game := _rigged(5, 20.0)
+	game.ray_seconds = 6.0
+	game.ray_dark_seconds = 2.0
+	game.paralysis_seconds = 2.0
+	game.ray_column = 5
+	game.ray_left = ray_left
+	return game
 
 
 ## A playing game where turning ring 0 by one slot lines up column `s` only.

@@ -45,9 +45,11 @@ const COL_HANAN := Color("#ffd24a")
 const COL_HURIN := Color("#a9c4ff")
 ## Radius of the Sun / Moon arcs around the board (logical).
 const HALF_ARC_RADIUS := 353.0
-## Target ray of the solstice mode, and how fast it blinks before jumping (ms).
-const BLINK_MS := 200
-const COL_TARGET := Color(1.0, 0.76, 0.12, 0.5)
+## The lit ray fades from bright to dim, then turns dark with a red rim.
+const COL_RAY := Color(1.0, 0.8, 0.15, 0.62)
+const COL_RAY_LATE := Color(0.75, 0.42, 0.05, 0.5)
+const COL_RAY_DARK := Color(0.06, 0.01, 0.02, 0.78)
+const COL_DANGER := Color("#ff4a3d")
 ## Animation timings, seconds.
 const CLEAR_SECONDS := 0.28
 const FILL_SECONDS := 0.22
@@ -75,6 +77,7 @@ var _spin: Dictionary = {}
 ## Running clear/refill animation: {steps, before, i, phase, t}.
 var _anim: Dictionary = {}
 var _ended_reported := false
+var _was_stunned := false
 var _base := Transform2D.IDENTITY
 ## Total turn of each terrace's dirt, in slots, so its texture never jumps back.
 var _ring_turn: Array[float] = [0.0, 0.0, 0.0]
@@ -94,13 +97,14 @@ func start_level(cfg: Dictionary, level: int) -> void:
 	_spin = {}
 	_drag = {}
 	_ended_reported = false
+	_was_stunned = false
 	off = 0.0
 	ring = 0
 	_ring_turn = [0.0, 0.0, 0.0]
 	game = AndenesGame.new(cfg, level, _rng)
 	note = "Arrastrá un anillo y soltalo. 3 papas iguales en línea hacia afuera desaparecen."
-	if not game.target_columns.is_empty():
-		note = "Solsticio: solo suma la línea en el rayo dorado. Se mueve cada %d s." % roundi(game.ray_seconds)
+	if game.ray_column >= 0:
+		note = "Solo puntúan las líneas en el rayo dorado. Cualquier línea recarga el reloj."
 	state_changed.emit()
 	queue_redraw()
 
@@ -115,6 +119,7 @@ func begin() -> void:
 ## True when moves are not accepted (animating, spinning, or not playing).
 func is_busy() -> bool:
 	return not _anim.is_empty() or not _spin.is_empty() \
+			or (game != null and game.is_stunned()) \
 			or game == null or game.state != AndenesGame.State.PLAYING
 
 
@@ -145,16 +150,13 @@ func commit() -> void:
 	if is_busy():
 		return
 	var k := norm()
-	var shifts := game.ring_shifts(ring, k)
-	for j in R:
-		var moved := roundf(off) if j == ring else float(shifts[j])
-		_ring_turn[j] = fposmod(_ring_turn[j] + moved, S)
+	_ring_turn[ring] = fposmod(_ring_turn[ring] + roundf(off), S)
 	off = 0.0
 	if k == 0:
 		state_changed.emit()
 		queue_redraw()
 		return
-	var targets := game.target_columns.duplicate()
+	var ray := game.ray_column
 	var res := game.play(ring, k)
 	var steps: Array = res["steps"]
 	if steps.is_empty():
@@ -163,16 +165,18 @@ func commit() -> void:
 		var total := 0
 		for st in steps:
 			total += int(st["points"])
-		note = "¡+%d puntos!" % total if total > 0 else "Línea fuera del rayo dorado: no suma."
+		note = "¡+%d puntos!" % total if total > 0 else "Línea fuera del rayo: sin puntos."
 		if steps.any(func(st: Dictionary) -> bool: return not st["painted"].is_empty()):
 			note += " ✨ ¡Huaca!"
 		if steps.size() > 1:
 			note += " Cascada ×%d." % steps.size()
 		if res["seconds"] >= 0.5:
 			note += " +%d s." % roundi(res["seconds"])
-		_anim = {"steps": steps, "before": res["board"], "huaca": res["huaca"], "targets": targets,
+		_anim = {"steps": steps, "before": res["board"], "huaca": res["huaca"], "ray": ray, "penalty": res["penalty"],
 				"i": 0, "phase": 0, "t": 0.0}
 		line_cleared.emit(0)
+	if res["penalty"]:
+		note = "⛔ ¡Rayo apagado! Trabado %d s." % roundi(game.paralysis_seconds)
 	if res["shuffled"]:
 		note += " Sin jugadas posibles: el tablero se mezcló."
 	state_changed.emit()
@@ -188,6 +192,10 @@ func _process(delta: float) -> void:
 		_advance_anim(delta)
 	elif game.state == AndenesGame.State.PLAYING:
 		game.tick(delta)
+	if _was_stunned != game.is_stunned():
+		# Buttons follow the paralysis on and off.
+		_was_stunned = game.is_stunned()
+		state_changed.emit()
 	if not _spin.is_empty():
 		_advance_spin()
 	if not _ended_reported and _anim.is_empty() and _spin.is_empty() \
@@ -405,23 +413,40 @@ func _potato(p: Vector2, c: int, k: float, lift: float) -> void:
 	draw_texture_rect(tex, Rect2(q - sz / 2.0, sz), false)
 
 
-## Golden wedge and sun dot on the ray that scores in the solstice mode. While
-## a move animates it stays where it was when the move was made.
-func _draw_targets() -> void:
-	var targets: Array = _anim["targets"] if not _anim.is_empty() else game.target_columns
-	var warning := _anim.is_empty() and game.state == AndenesGame.State.PLAYING \
-			and game.ray_seconds > 0.0 and game.ray_left <= game.ray_warning_seconds
-	if warning and (Time.get_ticks_msec() / BLINK_MS) % 2 == 0:
+## The lit ray. It dims as its time runs out and ends dark. While a move
+## animates it stays where it was when the move was made.
+func _draw_ray() -> void:
+	var animating := not _anim.is_empty()
+	var s: int = _anim["ray"] if animating else game.ray_column
+	if s < 0:
 		return
-	for s: int in targets:
-		var from := -PI / 2.0 + s * A
-		var pts := PackedVector2Array()
-		for i in 9:
-			pts.append(_pt(from + A * i / 8.0, _band(R - 1).y))
-		for i in 9:
-			pts.append(_pt(from + A * (8 - i) / 8.0, _band(0).x))
-		draw_colored_polygon(pts, COL_TARGET)
-		draw_circle(_pt(_ang(s), HALF_ARC_RADIUS), 12.0, COL_HANAN)
+	var dark: bool = _anim["penalty"] if animating else game.is_ray_dark()
+	var color := COL_RAY_DARK
+	if not dark:
+		var bright := maxf(0.01, game.ray_seconds - game.ray_dark_seconds)
+		var f := 1.0 if animating else clampf((game.ray_left - game.ray_dark_seconds) / bright, 0.0, 1.0)
+		color = COL_RAY_LATE.lerp(COL_RAY, f)
+	var from := -PI / 2.0 + s * A
+	var pts := PackedVector2Array()
+	for i in 9:
+		pts.append(_pt(from + A * i / 8.0, _band(R - 1).y))
+	for i in 9:
+		pts.append(_pt(from + A * (8 - i) / 8.0, _band(0).x))
+	draw_colored_polygon(pts, color)
+	if dark:
+		pts.append(pts[0])
+		draw_polyline(pts, COL_DANGER, 5.0, true)
+	draw_circle(_pt(_ang(s), HALF_ARC_RADIUS), 12.0, COL_DANGER if dark else COL_HANAN)
+
+
+## Countdown over the house while the player is paralysed.
+func _draw_stun() -> void:
+	if not game.is_stunned() or not _anim.is_empty():
+		return
+	draw_circle(Vector2(C, C), _band(0).x - 6.0, Color(COL_DANGER, 0.85))
+	_text("⛔ %d" % ceili(game.stun_left), Vector2(C, C), 44, Color.WHITE)
+
+
 
 
 ## Sun arc over the upper half, Moon arc under the lower one, with their rewards.
@@ -429,22 +454,9 @@ func _draw_halves() -> void:
 	draw_arc(Vector2(C, C), HALF_ARC_RADIUS, PI + 0.03, TAU - 0.03, 64, COL_HANAN, 6.0, true)
 	draw_arc(Vector2(C, C), HALF_ARC_RADIUS, 0.03, PI - 0.03, 64, COL_HURIN, 6.0, true)
 	_text("☀ Hanan", Vector2(78, 24), 30, COL_HANAN)
-	_text("+%d s" % roundi(game.hanan_seconds_per_line), Vector2(78, 58), 26, COL_HANAN)
 	_text("☾ Hurin", Vector2(78, SIDE - 24), 30, COL_HURIN)
 	_text("×%d pts" % roundi(float(game.hurin_points_per_potato) / game.hanan_points_per_potato),
 			Vector2(78, SIDE - 58), 26, COL_HURIN)
-
-
-## Current turn of each ring, links included (fractional while dragging).
-func _offsets() -> Array[float]:
-	var out: Array[float] = [0.0, 0.0, 0.0]
-	if not _anim.is_empty() or off == 0.0:
-		return out
-	var way := -wrapf(-off, -S / 2.0, S / 2.0)
-	var links := game.ring_shifts(ring, 1 if way > 0.0 else -1)
-	for j in R:
-		out[j] = off if j == ring else links[j] * minf(1.0, absf(way))
-	return out
 
 
 ## Gold rim and stepped cross (chakana) marking the huaca potato.
@@ -485,7 +497,6 @@ func _draw() -> void:
 			board = st["board"]
 			scale_cleared = 1.0 - pow(1.0 - p, 3.0)
 
-	var offsets := _offsets()
 	var huaca := game.huaca_slot
 	var painted: Array = []
 	if animating:
@@ -496,7 +507,7 @@ func _draw() -> void:
 
 	# Dirt terraces turn with their ring (with the cell lines); walls and house stay.
 	for r in R:
-		var turn := _ring_turn[r] + offsets[r]
+		var turn := _ring_turn[r] + (off if turning and r == ring else 0.0)
 		var tex := DIRT_TEXTURES[r]
 		var half := Vector2(tex.get_size()) * ART_SCALE / 2.0
 		draw_set_transform_matrix(_base * Transform2D(turn * A, Vector2(C, C)))
@@ -506,28 +517,30 @@ func _draw() -> void:
 	draw_texture_rect(FRAME_TEXTURE, Rect2(Vector2(C, C) - Vector2(FRAME_HALF, FRAME_HALF),
 			Vector2(FRAME_HALF, FRAME_HALF) * 2.0), false)
 	_draw_halves()
-	_draw_targets()
+	_draw_ray()
 
 	for r in R:
 		for s in S:
-			var shift := offsets[r]
-			var on_ring := shift != 0.0
-			var a := _ang(s) + shift * A
+			var on_ring := turning and r == ring
+			var a := _ang(s) + (off * A if on_ring else 0.0)
 			var p := _pt(a, _ring_mid(r))
-			var col := AndenesGame.wrap_slot(s + roundi(shift))
+			var col := AndenesGame.wrap_slot(s + roundi(off)) if on_ring else s
 			var c: int = board[r][s]
 			var half := _potato_size(c, 1.0) / 2.0
 			if glow.has(col):
-				draw_colored_polygon(_ellipse(p, half.x + 5, half.y + 5, 0.0), Color.WHITE)
+				var warn := col == game.ray_column and game.is_ray_dark()
+				draw_colored_polygon(_ellipse(p, half.x + 5, half.y + 5, 0.0), COL_DANGER if warn else Color.WHITE)
 			var grow := scale_cleared if cleared.has(s) else 1.0
 			if flash > 0.0 and cleared.has(s):
 				draw_colored_polygon(_ellipse(p, half.x + 7, half.y + 7, 0.0), Color(1, 1, 1, flash))
-			var lift := absf(sin(shift * PI)) if on_ring else 0.0
+			var lift := absf(sin(off * PI)) if on_ring else 0.0
 			if r < R - 1 and painted.has(s):
 				draw_colored_polygon(_ellipse(p, half.x + 7, half.y + 7, 0.0), Color("#ffd24a"))
 			_potato(p, c, grow, lift)
 			if r == R - 1 and s == huaca:
 				_huaca_mark(p)
+
+	_draw_stun()
 
 	# Points rising from each cleared column.
 	if animating and _anim["phase"] == 0:
@@ -535,6 +548,8 @@ func _draw() -> void:
 		var rise: float = _anim["t"] / CLEAR_SECONDS * 24.0
 		for i in cleared.size():
 			var s: int = cleared[i]
+			if st["column_points"][i] == 0:
+				continue
 			if st["column_points"][i] == 0:
 				continue
 			var label := "+%d" % st["column_points"][i]
