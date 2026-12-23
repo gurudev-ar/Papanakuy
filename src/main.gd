@@ -3,6 +3,8 @@ extends Control
 ## the board, turn buttons, and the start / end-of-level card.
 
 const LEVELS_PATH := "res://assets/data/andenes_levels.json"
+## Rings from the house outward.
+const RING_NAMES: Array[String] = ["Collana", "Payan", "Cayao"]
 
 const COL_BG := Color("#2b1f16")
 const COL_TEXT := Color("#f7edd8")
@@ -10,6 +12,8 @@ const COL_CHIP := Color("#1a120c")
 const COL_BUTTON := Color("#6b4b2f")
 const COL_OK := Color("#e9a926")
 const COL_URGENT := Color("#ff6b4a")
+## Seconds left at which the clock turns red.
+const URGENT_SECONDS := 5.0
 const COL_SUN := Color("#ffd24a")
 ## Layout for a 720x1560 base (Galaxy A17, 1080x2340 at x1.5; 1 unit ≈ 0.57 dp there).
 ## Touch targets of 88 units ≈ 50 dp, above Android's 48 dp minimum.
@@ -28,8 +32,9 @@ const HELP_TEXT := "[b]Arrastrá un anillo[/b] y soltalo: el giro se juega al in
 	+ "Llegá a la meta de puntos antes de que se apague el reloj, que arranca en [b]{time} segundos[/b]. Son {levels} niveles.\n\n" \
 	+ "[b]☀ Hanan[/b] (mitad de arriba): {hanan} puntos por papa y [b]+{bonus} s[/b] por línea.\n" \
 	+ "[b]☾ Hurin[/b] (mitad de abajo): {hurin} puntos por papa, sin tiempo extra.\n\n" \
-	+ "[b]🌑 Eclipse[/b] (últimos {eclipse} s): las papas pierden el color. Una línea hecha de memoria vale ×{mult} y devuelve la luz.\n\n" \
 	+ "[b]Modo Solsticios[/b] (de prueba): solo suma la línea en el rayo dorado. El rayo salta cada {ray} s, o antes si lo acertás, y parpadea cuando está por irse. Las demás líneas se borran igual y sirven para acomodar el tablero.\n\n" \
+	+ "[b]Anillos unidos:[/b] Cayao (afuera) gira solo. Payan (medio) arrastra un paso a Cayao. Collana (adentro) hace girar a los otros dos un paso al revés.\n\n" \
+	+ "[b]✨ Huaca[/b] (modo normal): una papa marcada en el anillo de afuera. Si borrás su radio, tiñe de ese color las papas interiores de los dos radios vecinos: completalos girando Cayao.\n\n" \
 	+ "Con botones: elegí el anillo y girá un lugar por vez."
 
 enum Card { READY, NEXT, RETRY, RESTART }
@@ -139,11 +144,19 @@ func _ready() -> void:
 	_help.bbcode_enabled = true
 	_help.fit_content = true
 	_help.text = _help_text()
-	_help.visible = false
-	col.add_child(_pad(_help))
+	# The text is longer than the screen, so it scrolls (wheel or finger drag).
+	_help.mouse_filter = Control.MOUSE_FILTER_PASS
+	var help_scroll := ScrollContainer.new()
+	help_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	help_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	help_scroll.visible = false
+	var help_pad := _pad(_help)
+	help_pad.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	help_scroll.add_child(help_pad)
+	col.add_child(help_scroll)
 	# The board makes room for the text, which would not fit below it.
 	help_toggle.toggled.connect(func(on: bool) -> void:
-		_help.visible = on
+		help_scroll.visible = on
 		_board.visible = not on)
 
 	_build_card()
@@ -163,8 +176,7 @@ func _help_text() -> String:
 	return HELP_TEXT.format({
 		"time": int(_cfg["time_seconds"]), "levels": _cfg["levels"].size(),
 		"hanan": int(_cfg["hanan_points_per_potato"]), "hurin": int(_cfg["hurin_points_per_potato"]),
-		"bonus": int(_cfg["hanan_seconds_per_line"]), "eclipse": int(_cfg["eclipse_seconds"]),
-		"mult": int(_cfg["eclipse_multiplier"]),
+		"bonus": int(_cfg["hanan_seconds_per_line"]),
 		"ray": int(_cfg["solstice"]["ray_seconds"]),
 	})
 
@@ -219,10 +231,11 @@ func _process(_delta: float) -> void:
 		return
 	var secs := ceili(g.time_left)
 	_chip_time.text = "⏱ %d s" % secs
-	_chip_time.add_theme_color_override("font_color", COL_URGENT if g.is_eclipse() else COL_TEXT)
+	var urgent := g.state == AndenesGame.State.PLAYING and g.time_left <= URGENT_SECONDS
+	_chip_time.add_theme_color_override("font_color", COL_URGENT if urgent else COL_TEXT)
 	_sun_bar.max_value = g.time_limit
 	_sun_bar.value = g.time_left
-	_sun_fill.bg_color = COL_URGENT if g.is_eclipse() else COL_SUN
+	_sun_fill.bg_color = COL_URGENT if urgent else COL_SUN
 
 
 # --- level flow ----------------------------------------------------------------
@@ -301,7 +314,7 @@ func _refresh() -> void:
 	var busy := _board.is_busy()
 	_btn_left.disabled = busy
 	_btn_right.disabled = busy
-	_btn_ring.text = "Anillo %d de %d ⇅" % [_board.ring + 1, AndenesGame.RINGS]
+	_btn_ring.text = "%s ⇅" % RING_NAMES[_board.ring]
 
 
 # --- layout helpers ------------------------------------------------------------

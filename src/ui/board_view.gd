@@ -41,10 +41,6 @@ const BANDS_SRC: Array[Vector2] = [Vector2(114, 201), Vector2(211, 294), Vector2
 const SELECTED_TINT := Color(1.18, 1.14, 1.08)
 ## On-board potato height; width follows the sprite's aspect.
 const POTATO_HEIGHT := 52.0
-## Eclipse look: every piece is the same dark silhouette over a dimmed board.
-const SILHOUETTE := Color(0.07, 0.05, 0.11)
-const SILHOUETTE_RIM := Color(0.72, 0.68, 0.9, 0.9)
-const ECLIPSE_TINT := Color(0.45, 0.42, 0.62)
 const COL_HANAN := Color("#ffd24a")
 const COL_HURIN := Color("#a9c4ff")
 ## Radius of the Sun / Moon arcs around the board (logical).
@@ -79,7 +75,6 @@ var _spin: Dictionary = {}
 ## Running clear/refill animation: {steps, before, i, phase, t}.
 var _anim: Dictionary = {}
 var _ended_reported := false
-var _was_eclipse := false
 var _base := Transform2D.IDENTITY
 ## Total turn of each terrace's dirt, in slots, so its texture never jumps back.
 var _ring_turn: Array[float] = [0.0, 0.0, 0.0]
@@ -99,7 +94,6 @@ func start_level(cfg: Dictionary, level: int) -> void:
 	_spin = {}
 	_drag = {}
 	_ended_reported = false
-	_was_eclipse = false
 	off = 0.0
 	ring = 0
 	_ring_turn = [0.0, 0.0, 0.0]
@@ -151,7 +145,10 @@ func commit() -> void:
 	if is_busy():
 		return
 	var k := norm()
-	_ring_turn[ring] = fposmod(_ring_turn[ring] + roundf(off), S)
+	var shifts := game.ring_shifts(ring, k)
+	for j in R:
+		var moved := roundf(off) if j == ring else float(shifts[j])
+		_ring_turn[j] = fposmod(_ring_turn[j] + moved, S)
 	off = 0.0
 	if k == 0:
 		state_changed.emit()
@@ -167,13 +164,13 @@ func commit() -> void:
 		for st in steps:
 			total += int(st["points"])
 		note = "¡+%d puntos!" % total if total > 0 else "Línea fuera del rayo dorado: no suma."
+		if steps.any(func(st: Dictionary) -> bool: return not st["painted"].is_empty()):
+			note += " ✨ ¡Huaca!"
 		if steps.size() > 1:
 			note += " Cascada ×%d." % steps.size()
-		if res["eclipse"]:
-			note += " ☀ ¡Volvió la luz!"
 		if res["seconds"] >= 0.5:
 			note += " +%d s." % roundi(res["seconds"])
-		_anim = {"steps": steps, "before": res["board"], "targets": targets,
+		_anim = {"steps": steps, "before": res["board"], "huaca": res["huaca"], "targets": targets,
 				"i": 0, "phase": 0, "t": 0.0}
 		line_cleared.emit(0)
 	if res["shuffled"]:
@@ -191,7 +188,6 @@ func _process(delta: float) -> void:
 		_advance_anim(delta)
 	elif game.state == AndenesGame.State.PLAYING:
 		game.tick(delta)
-	_check_eclipse()
 	if not _spin.is_empty():
 		_advance_spin()
 	if not _ended_reported and _anim.is_empty() and _spin.is_empty() \
@@ -202,17 +198,6 @@ func _process(delta: float) -> void:
 		state_changed.emit()
 		level_ended.emit()
 	queue_redraw()
-
-
-## Announces the start of an eclipse in the hint line.
-func _check_eclipse() -> void:
-	var eclipse := game.is_eclipse()
-	if eclipse == _was_eclipse:
-		return
-	_was_eclipse = eclipse
-	if eclipse:
-		note = "🌑 ¡Eclipse! Jugá de memoria: una línea vale ×%d y devuelve la luz." % game.eclipse_multiplier
-	state_changed.emit()
 
 
 func _advance_anim(delta: float) -> void:
@@ -226,6 +211,7 @@ func _advance_anim(delta: float) -> void:
 		return
 	var steps: Array = _anim["steps"]
 	_anim["before"] = steps[_anim["i"]]["board"]
+	_anim["huaca"] = steps[_anim["i"]]["huaca_slot"]
 	_anim["i"] += 1
 	_anim["phase"] = 0
 	if _anim["i"] >= steps.size():
@@ -409,9 +395,6 @@ func _potato_size(c: int, k: float) -> Vector2:
 func _potato(p: Vector2, c: int, k: float, lift: float) -> void:
 	if k <= 0.01:
 		return
-	if game.is_eclipse() and _anim.is_empty():
-		_silhouette(p, k)
-		return
 	var tex := POTATO_TEXTURES[c]
 	if lift > 0.02:
 		var shadow := _potato_size(c, 1.0)
@@ -441,13 +424,6 @@ func _draw_targets() -> void:
 		draw_circle(_pt(_ang(s), HALF_ARC_RADIUS), 12.0, COL_HANAN)
 
 
-## A piece with its colour hidden: same sprite and tint for all of them.
-func _silhouette(p: Vector2, k: float) -> void:
-	var sz := _potato_size(0, k)
-	draw_colored_polygon(_ellipse(p, sz.x / 2.0 + 2, sz.y / 2.0 + 2, 0.0), SILHOUETTE_RIM)
-	draw_texture_rect(POTATO_TEXTURES[0], Rect2(p - sz / 2.0, sz), false, SILHOUETTE)
-
-
 ## Sun arc over the upper half, Moon arc under the lower one, with their rewards.
 func _draw_halves() -> void:
 	draw_arc(Vector2(C, C), HALF_ARC_RADIUS, PI + 0.03, TAU - 0.03, 64, COL_HANAN, 6.0, true)
@@ -459,6 +435,25 @@ func _draw_halves() -> void:
 			Vector2(78, SIDE - 58), 26, COL_HURIN)
 
 
+## Current turn of each ring, links included (fractional while dragging).
+func _offsets() -> Array[float]:
+	var out: Array[float] = [0.0, 0.0, 0.0]
+	if not _anim.is_empty() or off == 0.0:
+		return out
+	var way := -wrapf(-off, -S / 2.0, S / 2.0)
+	var links := game.ring_shifts(ring, 1 if way > 0.0 else -1)
+	for j in R:
+		out[j] = off if j == ring else links[j] * minf(1.0, absf(way))
+	return out
+
+
+## Gold rim and stepped cross (chakana) marking the huaca potato.
+func _huaca_mark(p: Vector2) -> void:
+	draw_arc(p, 27.0, 0.0, TAU, 32, Color("#ffd24a"), 4.0, true)
+	for half: Vector2 in [Vector2(11, 4), Vector2(4, 11), Vector2(7, 7)]:
+		draw_rect(Rect2(p - half, half * 2.0), Color("#fff3b0"))
+
+
 func _draw() -> void:
 	if game == null:
 		return
@@ -467,12 +462,10 @@ func _draw() -> void:
 	draw_set_transform_matrix(_base)
 
 	var animating := not _anim.is_empty()
-	var eclipse := game.is_eclipse() and not animating
-	var shade := ECLIPSE_TINT if eclipse else Color.WHITE
 	var turning := not animating and off != 0.0
 	var settled := absf(off - roundf(off)) < 0.04
 	var glow: Array[int] = []
-	if turning and norm() != 0 and settled and not eclipse:
+	if turning and norm() != 0 and settled:
 		glow = game.preview(ring, norm())
 
 	# Which board and which columns are animating.
@@ -492,26 +485,36 @@ func _draw() -> void:
 			board = st["board"]
 			scale_cleared = 1.0 - pow(1.0 - p, 3.0)
 
+	var offsets := _offsets()
+	var huaca := game.huaca_slot
+	var painted: Array = []
+	if animating:
+		var current: Dictionary = _anim["steps"][_anim["i"]]
+		huaca = _anim["huaca"] if _anim["phase"] == 0 else current["huaca_slot"]
+		if _anim["phase"] == 1:
+			painted = current["painted"]
+
 	# Dirt terraces turn with their ring (with the cell lines); walls and house stay.
 	for r in R:
-		var turn := _ring_turn[r] + (off if turning and r == ring else 0.0)
+		var turn := _ring_turn[r] + offsets[r]
 		var tex := DIRT_TEXTURES[r]
 		var half := Vector2(tex.get_size()) * ART_SCALE / 2.0
 		draw_set_transform_matrix(_base * Transform2D(turn * A, Vector2(C, C)))
 		draw_texture_rect(tex, Rect2(-half, half * 2.0), false,
-				(SELECTED_TINT if r == ring and not animating else Color.WHITE) * shade)
+				SELECTED_TINT if r == ring and not animating else Color.WHITE)
 	draw_set_transform_matrix(_base)
 	draw_texture_rect(FRAME_TEXTURE, Rect2(Vector2(C, C) - Vector2(FRAME_HALF, FRAME_HALF),
-			Vector2(FRAME_HALF, FRAME_HALF) * 2.0), false, shade)
+			Vector2(FRAME_HALF, FRAME_HALF) * 2.0), false)
 	_draw_halves()
 	_draw_targets()
 
 	for r in R:
 		for s in S:
-			var on_ring := turning and r == ring
-			var a := _ang(s) + (off * A if on_ring else 0.0)
+			var shift := offsets[r]
+			var on_ring := shift != 0.0
+			var a := _ang(s) + shift * A
 			var p := _pt(a, _ring_mid(r))
-			var col := AndenesGame.wrap_slot(s + roundi(off)) if on_ring else s
+			var col := AndenesGame.wrap_slot(s + roundi(shift))
 			var c: int = board[r][s]
 			var half := _potato_size(c, 1.0) / 2.0
 			if glow.has(col):
@@ -519,8 +522,12 @@ func _draw() -> void:
 			var grow := scale_cleared if cleared.has(s) else 1.0
 			if flash > 0.0 and cleared.has(s):
 				draw_colored_polygon(_ellipse(p, half.x + 7, half.y + 7, 0.0), Color(1, 1, 1, flash))
-			var lift := absf(sin(off * PI)) if on_ring else 0.0
+			var lift := absf(sin(shift * PI)) if on_ring else 0.0
+			if r < R - 1 and painted.has(s):
+				draw_colored_polygon(_ellipse(p, half.x + 7, half.y + 7, 0.0), Color("#ffd24a"))
 			_potato(p, c, grow, lift)
+			if r == R - 1 and s == huaca:
+				_huaca_mark(p)
 
 	# Points rising from each cleared column.
 	if animating and _anim["phase"] == 0:

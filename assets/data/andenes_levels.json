@@ -4,11 +4,12 @@
 	"hanan_points_per_potato": 10,
 	"hurin_points_per_potato": 30,
 	"hanan_seconds_per_line": 4,
-	"eclipse_seconds": 10,
-	"eclipse_multiplier": 3,
-	"eclipse_min_seconds": 8,
+	"payan_drags_cayao": 1,
+	"collana_drags_others": -1,
+	"huaca_chance": 0.35,
 	"solstice": {
 		"ray_seconds": 6,
+		"huaca_chance": 0,
 		"ray_warning_seconds": 2,
 		"levels": [{"target": 300}, {"target": 600}, {"target": 900}]
 	},

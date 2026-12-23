@@ -5,8 +5,7 @@ extends SceneTree
 const CFG := {
 	"time_seconds": 37, "colors": 4,
 	"hanan_points_per_potato": 10, "hurin_points_per_potato": 30,
-	"hanan_seconds_per_line": 4, "eclipse_seconds": 10,
-	"eclipse_multiplier": 3, "eclipse_min_seconds": 8,
+	"hanan_seconds_per_line": 4,
 	"levels": [{"target": 100000}],
 }
 
@@ -18,13 +17,15 @@ func _init() -> void:
 	test_hanan_line_gives_few_points_and_time()
 	test_hurin_line_gives_many_points_and_no_time()
 	test_clock_never_exceeds_cap()
-	test_eclipse_line_triples_and_restores_light()
-	test_eclipse_line_from_last_second_leaves_eclipse()
 	test_move_without_line_adds_nothing()
 	test_solstice_only_marked_columns_score()
 	test_moving_ray_is_one_reachable_column()
 	test_moving_ray_jumps_when_time_runs_out()
 	test_moving_ray_scores_and_jumps_when_hit()
+	test_linked_rings_move_together()
+	test_turning_collana_can_still_make_a_line()
+	test_huaca_paints_neighbours()
+	test_huaca_travels_with_cayao()
 	print("andenes rules: %s" % ("OK" if _failures == 0 else "%d FAILED" % _failures))
 	quit(1 if _failures > 0 else 0)
 
@@ -54,19 +55,6 @@ func test_hurin_line_gives_many_points_and_no_time() -> void:
 func test_clock_never_exceeds_cap() -> void:
 	var res := _rigged(0, 36.0).play(0, 1)
 	_check(is_equal_approx(res["seconds"], 1.0), "cap: %s" % res["seconds"])
-
-
-func test_eclipse_line_triples_and_restores_light() -> void:
-	var res := _rigged(5, 9.0).play(0, 1)
-	_check(res["eclipse"], "eclipse flag")
-	_check(_points_of(res, 5) == 270, "eclipse points")
-	_check(res["seconds"] >= 8.0, "eclipse time: %s" % res["seconds"])
-
-
-func test_eclipse_line_from_last_second_leaves_eclipse() -> void:
-	var game := _rigged(5, 0.5)
-	game.play(0, 1)
-	_check(not game.is_eclipse() and game.time_left > 10.0, "rescue: %s" % game.time_left)
 
 
 func test_move_without_line_adds_nothing() -> void:
@@ -121,6 +109,40 @@ func _ray_game(seed_value: int) -> AndenesGame:
 	var game := AndenesGame.new(cfg, 1, rng)
 	game.start()
 	return game
+
+
+func test_linked_rings_move_together() -> void:
+	var game := _rigged(5, 30.0)
+	game.payan_drags_cayao = 1
+	game.collana_drags_others = -1
+	_check(game.ring_shifts(2, 3) == [0, 0, 3], "cayao alone")
+	_check(game.ring_shifts(1, 3) == [0, 3, 1], "payan drags cayao")
+	_check(game.ring_shifts(1, 11) == [0, 11, -1], "drag follows direction")
+	_check(game.ring_shifts(0, 2) == [2, -1, -1], "collana drags both")
+
+
+func test_turning_collana_can_still_make_a_line() -> void:
+	var game := _rigged(5, 30.0)
+	game.collana_drags_others = -1
+	for k in [1, 11]:
+		var shifts := game.ring_shifts(0, k)
+		_check(posmod(shifts[0] - shifts[1], AndenesGame.SLOTS) != 0, "relative turn %d" % k)
+
+
+func test_huaca_paints_neighbours() -> void:
+	var game := _rigged(5, 30.0)
+	game.huaca_slot = 5
+	var step: Dictionary = game.play(0, 1)["steps"][0]
+	_check(step["painted"] == [4, 6] and step["huaca_slot"] == -1, "huaca used")
+	for s in [4, 6]:
+		_check(step["board"][0][s] == 3 and step["board"][1][s] == 3, "painted %d" % s)
+
+
+func test_huaca_travels_with_cayao() -> void:
+	var game := _rigged(5, 30.0)
+	game.huaca_slot = 2
+	game.play(2, 3)
+	_check(game.huaca_slot == 5 or game.huaca_slot == -1, "huaca moved: %d" % game.huaca_slot)
 
 
 ## A playing game where turning ring 0 by one slot lines up column `s` only.
