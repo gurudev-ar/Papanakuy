@@ -10,8 +10,7 @@ const COL_CHIP := Color("#1a120c")
 const COL_BUTTON := Color("#6b4b2f")
 const COL_OK := Color("#e9a926")
 const COL_URGENT := Color("#ff6b4a")
-## Seconds left at which the clock turns red.
-const URGENT_SECONDS := 5.0
+const COL_SUN := Color("#ffd24a")
 ## Layout for a 720x1560 base (Galaxy A17, 1080x2340 at x1.5; 1 unit ≈ 0.57 dp there).
 ## Touch targets of 88 units ≈ 50 dp, above Android's 48 dp minimum.
 const TOUCH_HEIGHT := 88
@@ -22,16 +21,23 @@ const GAP := 12
 ## Desktop: free space kept between the window and the screen edges, in pixels.
 const WINDOW_SCREEN_GAP := 8
 
+## Filled with the values of the level file by _help_text().
 const HELP_TEXT := "[b]Arrastrá un anillo[/b] y soltalo: el giro se juega al instante.\n\n" \
 	+ "Si quedan [b]3 papas del mismo color en línea hacia afuera[/b] (una en cada anillo), desaparecen y suman puntos. " \
 	+ "Las papas nuevas que aparecen pueden formar otra línea: es una [b]cascada[/b] y vale el doble, el triple…\n\n" \
-	+ "Llegá a la meta de puntos antes de que se acaben los [b]30 segundos[/b] para pasar de nivel. Son 10 niveles.\n\n" \
+	+ "Llegá a la meta de puntos antes de que se apague el reloj, que arranca en [b]{time} segundos[/b]. Son {levels} niveles.\n\n" \
+	+ "[b]☀ Hanan[/b] (mitad de arriba): {hanan} puntos por papa y [b]+{bonus} s[/b] por línea.\n" \
+	+ "[b]☾ Hurin[/b] (mitad de abajo): {hurin} puntos por papa, sin tiempo extra.\n\n" \
+	+ "[b]🌑 Eclipse[/b] (últimos {eclipse} s): las papas pierden el color. Una línea hecha de memoria vale ×{mult} y devuelve la luz.\n\n" \
+	+ "[b]Modo Solsticios[/b] (de prueba): solo suma la línea en el rayo dorado. El rayo salta cada {ray} s, o antes si lo acertás, y parpadea cuando está por irse. Las demás líneas se borran igual y sirven para acomodar el tablero.\n\n" \
 	+ "Con botones: elegí el anillo y girá un lugar por vez."
 
 enum Card { READY, NEXT, RETRY, RESTART }
 
 var _cfg: Dictionary
 var _level: int = 1
+## True while playing the solstice test mode.
+var _solstice := false
 var _card_mode: Card = Card.READY
 
 var _margin: MarginContainer
@@ -40,6 +46,9 @@ var _chip_level: Label
 var _chip_score: Label
 var _chip_time: Label
 var _bar: ProgressBar
+## Time left in the cycle (the "solar bar").
+var _sun_bar: ProgressBar
+var _sun_fill: StyleBoxFlat
 var _msg: Label
 var _btn_left: Button
 var _btn_ring: Button
@@ -49,6 +58,9 @@ var _card: Control
 var _card_title: Label
 var _card_body: Label
 var _card_button: Button
+## Switches mode from the start card, which covers the button under the board.
+var _card_mode_button: Button
+var _mode_toggle: Button
 
 
 func _ready() -> void:
@@ -74,6 +86,15 @@ func _ready() -> void:
 	_chip_score.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_chip_time = _chip(stats)
 	_chip_time.custom_minimum_size = Vector2(130, 0)
+
+	_sun_bar = ProgressBar.new()
+	_sun_bar.show_percentage = false
+	_sun_bar.step = 0.0
+	_sun_bar.custom_minimum_size = Vector2(0, 16)
+	_sun_bar.add_theme_stylebox_override("background", _box(COL_CHIP, 8, 0))
+	_sun_fill = _box(COL_SUN, 8, 0)
+	_sun_bar.add_theme_stylebox_override("fill", _sun_fill)
+	col.add_child(_pad(_sun_bar))
 
 	_bar = ProgressBar.new()
 	_bar.show_percentage = false
@@ -107,13 +128,23 @@ func _ready() -> void:
 	_button(row2, "Reintentar nivel", 1.0, func() -> void: _load_level(_level))
 	var help_toggle := _button(row2, "Cómo se juega ▾", 1.0, Callable())
 	help_toggle.toggle_mode = true
+	_mode_toggle = _button(_row(col), _mode_label(), 1.0, Callable())
+	_mode_toggle.toggle_mode = true
+	_mode_toggle.toggled.connect(func(on: bool) -> void:
+		_solstice = on
+		_mode_toggle.text = _mode_label()
+		_load_level(1))
+
 	_help = RichTextLabel.new()
 	_help.bbcode_enabled = true
 	_help.fit_content = true
-	_help.text = HELP_TEXT
+	_help.text = _help_text()
 	_help.visible = false
 	col.add_child(_pad(_help))
-	help_toggle.toggled.connect(func(on: bool) -> void: _help.visible = on)
+	# The board makes room for the text, which would not fit below it.
+	help_toggle.toggled.connect(func(on: bool) -> void:
+		_help.visible = on
+		_board.visible = not on)
 
 	_build_card()
 	_fit_window_to_screen.call_deferred()
@@ -126,6 +157,16 @@ func _ready() -> void:
 	_board.state_changed.connect(_refresh)
 	_board.level_ended.connect(_on_level_ended)
 	_load_level(1)
+
+
+func _help_text() -> String:
+	return HELP_TEXT.format({
+		"time": int(_cfg["time_seconds"]), "levels": _cfg["levels"].size(),
+		"hanan": int(_cfg["hanan_points_per_potato"]), "hurin": int(_cfg["hurin_points_per_potato"]),
+		"bonus": int(_cfg["hanan_seconds_per_line"]), "eclipse": int(_cfg["eclipse_seconds"]),
+		"mult": int(_cfg["eclipse_multiplier"]),
+		"ray": int(_cfg["solstice"]["ray_seconds"]),
+	})
 
 
 ## Desktop only: shrinks the window (keeping its aspect) so that it, title bar
@@ -178,17 +219,36 @@ func _process(_delta: float) -> void:
 		return
 	var secs := ceili(g.time_left)
 	_chip_time.text = "⏱ %d s" % secs
-	_chip_time.add_theme_color_override("font_color",
-			COL_URGENT if g.state == AndenesGame.State.PLAYING and g.time_left <= URGENT_SECONDS else COL_TEXT)
+	_chip_time.add_theme_color_override("font_color", COL_URGENT if g.is_eclipse() else COL_TEXT)
+	_sun_bar.max_value = g.time_limit
+	_sun_bar.value = g.time_left
+	_sun_fill.bg_color = COL_URGENT if g.is_eclipse() else COL_SUN
 
 
 # --- level flow ----------------------------------------------------------------
 
 func _load_level(level: int) -> void:
 	_level = level
-	_board.start_level(_cfg, level)
-	_show_card(Card.READY, "Nivel %d" % level,
-			"Meta: %d puntos en %d segundos." % [_board.game.target, int(_board.game.time_limit)], "Jugar")
+	_board.start_level(_mode_cfg(), level)
+	var title := "Nivel %d" % level
+	var body := "Meta: %d puntos. El ciclo arranca en %d segundos." % [_board.game.target, int(_board.game.time_limit)]
+	if _solstice:
+		title = "Solsticios %d" % level
+		body += " Solo suma la línea en el rayo dorado."
+	_show_card(Card.READY, title, body, "Jugar")
+
+
+func _mode_label() -> String:
+	return "Volver al modo normal" if _solstice else "☀ Probar modo Solsticios"
+
+
+## The level file, with the solstice overrides when that mode is on.
+func _mode_cfg() -> Dictionary:
+	if not _solstice:
+		return _cfg
+	var cfg := _cfg.duplicate()
+	cfg.merge(_cfg["solstice"], true)
+	return cfg
 
 
 func _on_level_ended() -> void:
@@ -223,6 +283,8 @@ func _show_card(mode: Card, title: String, body: String, button: String) -> void
 	_card_title.text = title
 	_card_body.text = body
 	_card_button.text = button
+	_card_mode_button.text = _mode_label()
+	_card_mode_button.visible = mode == Card.READY
 	_card.visible = true
 	_card_button.grab_focus()
 
@@ -275,6 +337,10 @@ func _build_card() -> void:
 	_card_button.pressed.connect(_on_card_button)
 	_style_ok(_card_button)
 	box.add_child(_card_button)
+	_card_mode_button = Button.new()
+	_card_mode_button.custom_minimum_size = Vector2(0, TOUCH_HEIGHT)
+	_card_mode_button.pressed.connect(func() -> void: _mode_toggle.button_pressed = not _solstice)
+	box.add_child(_card_mode_button)
 
 
 func _chip(parent: Control) -> Label:

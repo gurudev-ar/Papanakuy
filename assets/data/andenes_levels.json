@@ -1,37 +1,47 @@
 {
-	"time_seconds": 30,
+	"time_seconds": 37,
 	"colors": 4,
-	"points_per_potato": 10,
+	"hanan_points_per_potato": 10,
+	"hurin_points_per_potato": 30,
+	"hanan_seconds_per_line": 4,
+	"eclipse_seconds": 10,
+	"eclipse_multiplier": 3,
+	"eclipse_min_seconds": 8,
+	"solstice": {
+		"ray_seconds": 6,
+		"ray_warning_seconds": 2,
+		"levels": [{"target": 300}, {"target": 600}, {"target": 900}]
+	},
 	"levels": [
-		{
-			"target": 150
-		},
-		{
-			"target": 200
-		},
-		{
-			"target": 260
-		},
-		{
-			"target": 320
-		},
-		{
-			"target": 380
-		},
-		{
-			"target": 440
-		},
 		{
 			"target": 500
 		},
 		{
-			"target": 570
+			"target": 750
 		},
 		{
-			"target": 640
+			"target": 1000
 		},
 		{
-			"target": 720
+			"target": 1300
+		},
+		{
+			"target": 1600
+		},
+		{
+			"target": 2000
+		},
+		{
+			"target": 2400
+		},
+		{
+			"target": 2900
+		},
+		{
+			"target": 3400
+		},
+		{
+			"target": 4000
 		}
 	]
 }
