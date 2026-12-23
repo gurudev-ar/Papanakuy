@@ -8,8 +8,8 @@ extends RefCounted
 ## a ring is one move; lines vanish, new random potatoes fill the gaps, and any
 ## line those form clears too, as a cascade with a growing multiplier.
 ##
-## Time is a cycle of at most time_limit seconds. One golden ray (a column) is
-## lit at a time: only a line on it gives points, while every line refills the
+## Time is a cycle of at most time_limit seconds. Golden rays (columns) are
+## lit, one or more per level, each with its own timer: only a line on it gives points, while every line refills the
 ## clock. It jumps elsewhere when hit or when its own time runs out. In its last seconds the ray is dark: making a
 ## line on it then pays nothing and paralyses the player for a moment. Columns in the lower half (Hurin) give more
 ## points than those in the upper half (Hanan).
@@ -50,10 +50,11 @@ var stun_left: float
 var ray_time_bonus: float
 ## Seconds a line anywhere else adds.
 var line_time_bonus: float
-## Seconds before the ray jumps.
-var ray_left: float
-## Lit column, -1 when there is no ray.
-var ray_column: int = -1
+## Lit column of each ray (empty when the level has none; -1 while a ray finds
+## no column that a single turn can complete).
+var ray_columns: Array[int] = []
+## Seconds before each ray jumps.
+var ray_left: Array[float] = []
 ## Chance that a move with a line leaves a huaca, when there is none.
 var huaca_chance: float
 ## Cayao slot holding the huaca, -1 when there is none.
@@ -81,7 +82,8 @@ var _rng: RandomNumberGenerator
 ##   "ray_time_bonus": optional float (seconds a line on the ray adds),
 ##   "line_time_bonus": optional float (seconds any other line adds),
 ##   "huaca_chance": optional float 0-1,
-##   "levels": [ { "target": int (score needed to pass) }, ... ] } — one entry per level, in order.
+##   "levels": [ { "target": int (score needed to pass),
+##     "rays": optional int (rays lit at once, default 1) }, ... ] } — one entry per level, in order.
 static func load_config(path: String) -> Dictionary:
 	var res := load(path) as JSON
 	if res == null or not (res.data is Dictionary):
@@ -110,7 +112,14 @@ func _init(cfg: Dictionary, level_number: int, rng: RandomNumberGenerator) -> vo
 	line_time_bonus = float(cfg.get("line_time_bonus", 0.0))
 	_deal()
 	if ray_seconds > 0.0:
-		_move_ray()
+		var count := int(levels[level_number - 1].get("rays", 1))
+		ray_columns.resize(count)
+		ray_columns.fill(-1)
+		ray_left.resize(count)
+		for i in count:
+			_move_ray(i)
+			# Staggered, so they do not all go dark at once.
+			ray_left[i] -= i * (ray_seconds - ray_dark_seconds) / count
 
 
 ## Starts the clock.
@@ -125,10 +134,10 @@ func tick(delta: float) -> void:
 		return
 	time_left = maxf(0.0, time_left - delta)
 	stun_left = maxf(0.0, stun_left - delta)
-	if ray_seconds > 0.0:
-		ray_left -= delta
-		if ray_left <= 0.0:
-			_move_ray()
+	for i in ray_columns.size():
+		ray_left[i] -= delta
+		if ray_left[i] <= 0.0:
+			_move_ray(i)
 	if time_left <= 0.0:
 		state = State.WON if score >= target else State.LOST
 
@@ -138,17 +147,18 @@ func tick(delta: float) -> void:
 ##   "steps": [ { "cleared": columns, "chain": n, "points": p,
 ##                "column_points": points of each cleared column, "board": board after refill } ],
 ##   "seconds": time actually added to the clock,
-##   "penalty": true when the move made a line on the dark ray,
+##   "penalty": true when the move made a line on a dark ray,
+##   "punished": the dark ray columns of that line,
 ##   "shuffled": true when no move was left and the board was re-dealt,
 ##   "final": the board now in play }.
 func play(r: int, k: int) -> Dictionary:
 	if state != State.PLAYING or stun_left > 0.0 or wrap_slot(k) == 0:
 		return {}
 	var bonus := 0.0
-	var ray := ray_column
-	var dark := is_ray_dark()
-	var penalty := false
-	var ray_hit := false
+	var rays := ray_columns.duplicate()
+	var dark: Array = rays.filter(func(s: int) -> bool: return is_dark_column(s))
+	var punished: Array[int] = []
+	var hit: Array[int] = []
 	board = rotated(board, r, k)
 	if huaca_slot >= 0 and r == RINGS - 1:
 		huaca_slot = wrap_slot(huaca_slot + k)
@@ -162,21 +172,23 @@ func play(r: int, k: int) -> Dictionary:
 		if cols.is_empty():
 			break
 		# Only the line the player makes is punished, never a later cascade.
-		if chain == 1 and dark and cols.has(ray):
-			penalty = true
+		if chain == 1:
+			for s in cols:
+				if dark.has(s):
+					punished.append(s)
 		var column_points: Array[int] = []
 		var points := 0
 		for s in cols:
 			var per_potato := hanan_points_per_potato if is_hanan(s) else hurin_points_per_potato
-			var pays := ray < 0 or (s == ray and not penalty)
+			var pays := rays.is_empty() or (rays.has(s) and not punished.has(s))
 			column_points.append(RINGS * per_potato * chain if pays else 0)
 			points += column_points[-1]
-			if s != ray:
+			if not rays.has(s):
 				bonus += line_time_bonus
-			elif not penalty:
+			elif not punished.has(s):
 				bonus += ray_time_bonus
 		score += points
-		ray_hit = ray_hit or cols.has(ray)
+		hit.append_array(cols)
 		var huaca := huaca_slot >= 0 and cols.has(huaca_slot)
 		var line_colour: int = board[0][huaca_slot] if huaca else 0
 		_refill(cols)
@@ -199,22 +211,26 @@ func play(r: int, k: int) -> Dictionary:
 		_deal()
 		huaca_slot = -1
 		shuffled = true
-	# The ray jumps once hit, and never stays where no turn can reach it.
-	if ray_seconds > 0.0 and (ray_hit or shuffled or not reachable_columns().has(ray)):
-		_move_ray()
-	if penalty:
+	# A ray jumps once hit, and never stays where no turn can reach it.
+	if not ray_columns.is_empty():
+		var reachable := reachable_columns()
+		for i in ray_columns.size():
+			if shuffled or hit.has(ray_columns[i]) or not reachable.has(ray_columns[i]):
+				_move_ray(i)
+	if not punished.is_empty():
 		stun_left = paralysis_seconds
 	if score >= target:
 		state = State.WON
 	return {"board": turned, "steps": steps, "shuffled": shuffled, "final": _snapshot(),
-			"seconds": time_left - before, "penalty": penalty, "huaca": huaca_after_turn}
+			"seconds": time_left - before, "penalty": not punished.is_empty(), "punished": punished, "huaca": huaca_after_turn}
 
 
 # --- board queries -----------------------------------------------------------
 
-## True during the last seconds of the ray, when a line on it is punished.
-func is_ray_dark() -> bool:
-	return ray_column >= 0 and ray_dark_seconds > 0.0 and ray_left <= ray_dark_seconds
+## True when column s holds a ray in its last seconds, when a line is punished.
+func is_dark_column(s: int) -> bool:
+	var i := ray_columns.find(s)
+	return i >= 0 and ray_dark_seconds > 0.0 and ray_left[i] <= ray_dark_seconds
 
 
 ## True while the player is paralysed and cannot move.
@@ -305,14 +321,16 @@ func best_move() -> Dictionary:
 
 # --- internals -------------------------------------------------------------
 
-## Puts the ray on another column that a single turn can complete.
-func _move_ray() -> void:
+## Puts ray i on a column, free of other rays, that a single turn can complete.
+func _move_ray(i: int) -> void:
 	var options := reachable_columns()
+	for j in ray_columns.size():
+		if j != i:
+			options.erase(ray_columns[j])
 	if options.size() > 1:
-		options.erase(ray_column)
-	ray_left = ray_seconds
-	if not options.is_empty():
-		ray_column = options[_pick(options.size())]
+		options.erase(ray_columns[i])
+	ray_left[i] = ray_seconds
+	ray_columns[i] = -1 if options.is_empty() else options[_pick(options.size())]
 
 
 ## Paints the Collana and Payan potatoes beside column s; returns those columns.

@@ -26,6 +26,8 @@ func _init() -> void:
 	test_line_on_the_dark_ray_is_punished()
 	test_line_on_the_bright_ray_is_not_punished()
 	test_paralysis_blocks_moves_then_ends()
+	test_level_lights_distinct_staggered_rays()
+	test_only_the_dark_ray_punishes()
 	print("andenes rules: %s" % ("OK" if _failures == 0 else "%d FAILED" % _failures))
 	quit(1 if _failures > 0 else 0)
 
@@ -40,7 +42,8 @@ func test_halves_split_six_and_six() -> void:
 
 func test_line_on_the_ray_adds_time() -> void:
 	var game := _rigged(5, 20.0)
-	game.ray_column = 5
+	game.ray_columns.assign([5])
+	game.ray_left.assign([6.0])
 	var res := game.play(0, 1)
 	_check(_points_of(res, 5) == 90, "hurin points")
 	_check(res["seconds"] >= 8.0, "ray time: %s" % res["seconds"])
@@ -48,7 +51,8 @@ func test_line_on_the_ray_adds_time() -> void:
 
 func test_line_outside_the_ray_gives_time_without_points() -> void:
 	var game := _rigged(0, 20.0)
-	game.ray_column = 6
+	game.ray_columns.assign([6])
+	game.ray_left.assign([6.0])
 	var res := game.play(0, 1)
 	_check(_points_of(res, 0) == 0, "no points outside the ray")
 	_check(res["seconds"] >= 4.0, "line time: %s" % res["seconds"])
@@ -56,7 +60,8 @@ func test_line_outside_the_ray_gives_time_without_points() -> void:
 
 func test_clock_never_exceeds_cap() -> void:
 	var game := _rigged(0, 36.0)
-	game.ray_column = 0
+	game.ray_columns.assign([0])
+	game.ray_left.assign([6.0])
 	_check(is_equal_approx(game.play(0, 1)["seconds"], 1.0), "cap")
 
 
@@ -69,26 +74,27 @@ func test_move_without_line_adds_nothing() -> void:
 func test_moving_ray_is_one_reachable_column() -> void:
 	for seed_value in 50:
 		var game := _ray_game(seed_value)
-		_check(game.reachable_columns().has(game.ray_column), "ray %d" % seed_value)
+		_check(game.reachable_columns().has(game.ray_columns[0]), "ray %d" % seed_value)
 
 
 func test_moving_ray_jumps_when_time_runs_out() -> void:
 	var game := _ray_game(3)
-	var first := game.ray_column
+	var first := game.ray_columns[0]
 	game.tick(5.9)
-	_check(game.ray_column == first, "ray stays")
+	_check(game.ray_columns[0] == first, "ray stays")
 	game.tick(0.2)
-	_check(game.ray_column != first or game.reachable_columns().size() == 1, "ray jumps")
-	_check(game.ray_left == 6.0, "ray timer restarts")
+	_check(game.ray_columns[0] != first or game.reachable_columns().size() == 1, "ray jumps")
+	_check(game.ray_left[0] == 6.0, "ray timer restarts")
 
 
 func test_moving_ray_scores_and_jumps_when_hit() -> void:
 	var game := _rigged(4, 20.0)
 	game.ray_seconds = 6.0
-	game.ray_column = 4
-	game.ray_left = 1.0
+	game.ray_columns.assign([4])
+	game.ray_left.assign([6.0])
+	game.ray_left.assign([1.0])
 	_check(_points_of(game.play(0, 1), 4) == 90, "ray scores")
-	_check(game.ray_left == 6.0, "ray moved after the hit")
+	_check(game.ray_left[0] == 6.0, "ray moved after the hit")
 
 
 func _ray_game(seed_value: int) -> AndenesGame:
@@ -142,14 +148,39 @@ func test_paralysis_blocks_moves_then_ends() -> void:
 	_check(not game.is_stunned() and not game.play(0, 1).is_empty(), "moves again")
 
 
+func test_level_lights_distinct_staggered_rays() -> void:
+	var cfg := CFG.duplicate()
+	cfg["ray_seconds"] = 6
+	cfg["ray_dark_seconds"] = 2
+	cfg["levels"] = [{"target": 100, "rays": 3}]
+	for seed_value in 30:
+		var rng := RandomNumberGenerator.new()
+		rng.seed = seed_value
+		var game := AndenesGame.new(cfg, 1, rng)
+		var lit: Array = game.ray_columns.filter(func(s: int) -> bool: return s >= 0)
+		for s in lit:
+			_check(lit.count(s) == 1 and game.reachable_columns().has(s), "ray column %d" % seed_value)
+			_check(not game.is_dark_column(s), "no ray starts dark")
+		_check(game.ray_left[0] > game.ray_left[1] and game.ray_left[1] > game.ray_left[2], "staggered")
+
+
+func test_only_the_dark_ray_punishes() -> void:
+	var game := _dark_ray_game(5.0)
+	game.ray_columns.assign([5, 9])
+	game.ray_left.assign([5.0, 1.0])
+	var res := game.play(0, 1)
+	_check(not res["penalty"] and _points_of(res, 5) == 90, "bright ray beside a dark one")
+
+
 ## A game whose ray sits on the column that one turn lines up.
 func _dark_ray_game(ray_left: float) -> AndenesGame:
 	var game := _rigged(5, 20.0)
 	game.ray_seconds = 6.0
 	game.ray_dark_seconds = 2.0
 	game.paralysis_seconds = 2.0
-	game.ray_column = 5
-	game.ray_left = ray_left
+	game.ray_columns.assign([5])
+	game.ray_left.assign([6.0])
+	game.ray_left.assign([ray_left])
 	return game
 
 

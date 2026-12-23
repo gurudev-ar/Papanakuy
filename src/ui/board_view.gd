@@ -103,8 +103,8 @@ func start_level(cfg: Dictionary, level: int) -> void:
 	_ring_turn = [0.0, 0.0, 0.0]
 	game = AndenesGame.new(cfg, level, _rng)
 	note = "Arrastrá un anillo y soltalo. 3 papas iguales en línea hacia afuera desaparecen."
-	if game.ray_column >= 0:
-		note = "Solo puntúan las líneas en el rayo dorado. Cualquier línea recarga el reloj."
+	if not game.ray_columns.is_empty():
+		note = "Solo puntúan las líneas en los rayos dorados. Cualquier línea recarga el reloj."
 	state_changed.emit()
 	queue_redraw()
 
@@ -156,7 +156,8 @@ func commit() -> void:
 		state_changed.emit()
 		queue_redraw()
 		return
-	var ray := game.ray_column
+	var rays := game.ray_columns.duplicate()
+	var dark: Array = rays.filter(func(s: int) -> bool: return game.is_dark_column(s))
 	var res := game.play(ring, k)
 	var steps: Array = res["steps"]
 	if steps.is_empty():
@@ -165,14 +166,14 @@ func commit() -> void:
 		var total := 0
 		for st in steps:
 			total += int(st["points"])
-		note = "¡+%d puntos!" % total if total > 0 else "Línea fuera del rayo: sin puntos."
+		note = "¡+%d puntos!" % total if total > 0 else "Línea fuera de los rayos: sin puntos."
 		if steps.any(func(st: Dictionary) -> bool: return not st["painted"].is_empty()):
 			note += " ✨ ¡Huaca!"
 		if steps.size() > 1:
 			note += " Cascada ×%d." % steps.size()
 		if res["seconds"] >= 0.5:
 			note += " +%d s." % roundi(res["seconds"])
-		_anim = {"steps": steps, "before": res["board"], "huaca": res["huaca"], "ray": ray, "penalty": res["penalty"],
+		_anim = {"steps": steps, "before": res["board"], "huaca": res["huaca"], "rays": rays, "dark": dark,
 				"i": 0, "phase": 0, "t": 0.0}
 		line_cleared.emit(0)
 	if res["penalty"]:
@@ -413,19 +414,24 @@ func _potato(p: Vector2, c: int, k: float, lift: float) -> void:
 	draw_texture_rect(tex, Rect2(q - sz / 2.0, sz), false)
 
 
-## The lit ray. It dims as its time runs out and ends dark. While a move
-## animates it stays where it was when the move was made.
-func _draw_ray() -> void:
-	var animating := not _anim.is_empty()
-	var s: int = _anim["ray"] if animating else game.ray_column
+## The lit rays. While a move animates they stay where they were when it was made.
+func _draw_rays() -> void:
+	if not _anim.is_empty():
+		for s: int in _anim["rays"]:
+			_draw_ray(s, _anim["dark"].has(s), 1.0)
+		return
+	var bright := maxf(0.01, game.ray_seconds - game.ray_dark_seconds)
+	for i in game.ray_columns.size():
+		var s := game.ray_columns[i]
+		_draw_ray(s, game.is_dark_column(s),
+				clampf((game.ray_left[i] - game.ray_dark_seconds) / bright, 0.0, 1.0))
+
+
+## One ray on column s: `brightness` falls from 1 to 0 before it turns dark.
+func _draw_ray(s: int, dark: bool, brightness: float) -> void:
 	if s < 0:
 		return
-	var dark: bool = _anim["penalty"] if animating else game.is_ray_dark()
-	var color := COL_RAY_DARK
-	if not dark:
-		var bright := maxf(0.01, game.ray_seconds - game.ray_dark_seconds)
-		var f := 1.0 if animating else clampf((game.ray_left - game.ray_dark_seconds) / bright, 0.0, 1.0)
-		color = COL_RAY_LATE.lerp(COL_RAY, f)
+	var color := COL_RAY_DARK if dark else COL_RAY_LATE.lerp(COL_RAY, brightness)
 	var from := -PI / 2.0 + s * A
 	var pts := PackedVector2Array()
 	for i in 9:
@@ -517,7 +523,7 @@ func _draw() -> void:
 	draw_texture_rect(FRAME_TEXTURE, Rect2(Vector2(C, C) - Vector2(FRAME_HALF, FRAME_HALF),
 			Vector2(FRAME_HALF, FRAME_HALF) * 2.0), false)
 	_draw_halves()
-	_draw_ray()
+	_draw_rays()
 
 	for r in R:
 		for s in S:
@@ -528,7 +534,7 @@ func _draw() -> void:
 			var c: int = board[r][s]
 			var half := _potato_size(c, 1.0) / 2.0
 			if glow.has(col):
-				var warn := col == game.ray_column and game.is_ray_dark()
+				var warn := game.is_dark_column(col)
 				draw_colored_polygon(_ellipse(p, half.x + 5, half.y + 5, 0.0), COL_DANGER if warn else Color.WHITE)
 			var grow := scale_cleared if cleared.has(s) else 1.0
 			if flash > 0.0 and cleared.has(s):

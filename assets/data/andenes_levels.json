@@ -20,25 +20,32 @@
 			"target": 1000
 		},
 		{
-			"target": 1300
+			"target": 1300,
+			"rays": 2
 		},
 		{
-			"target": 1600
+			"target": 1600,
+			"rays": 2
 		},
 		{
-			"target": 2000
+			"target": 2000,
+			"rays": 2
 		},
 		{
-			"target": 2400
+			"target": 2400,
+			"rays": 2
 		},
 		{
-			"target": 2900
+			"target": 2900,
+			"rays": 3
 		},
 		{
-			"target": 3400
+			"target": 3400,
+			"rays": 3
 		},
 		{
-			"target": 4000
+			"target": 4000,
+			"rays": 3
 		}
 	]
 }

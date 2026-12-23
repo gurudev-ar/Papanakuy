@@ -30,7 +30,7 @@ const HELP_TEXT := "[b]Arrastrá un anillo[/b] y soltalo: el giro se juega al in
 	+ "Si quedan [b]3 papas del mismo color en línea hacia afuera[/b] (una en cada anillo), desaparecen. " \
 	+ "Las papas nuevas que aparecen pueden formar otra línea: es una [b]cascada[/b] y vale el doble, el triple…\n\n" \
 	+ "Llegá a la meta de puntos antes de que se apague el reloj, que arranca en [b]{time} segundos[/b]. Son {levels} niveles.\n\n" \
-	+ "[b]Rayo dorado:[/b] solo las líneas en él dan puntos. Cualquier línea recarga el reloj, hasta el máximo de {time} s: [b]+{bonus} s[/b] en el rayo y [b]+{line} s[/b] fuera. Hay uno solo, cambia de lugar cada {ray} s o al acertarlo, y se va oscureciendo. [b]Si hacés la línea cuando ya está oscuro[/b] (últimos {dark} s), no suma puntos ni tiempo y quedás trabado {stun} s.\n\n" \
+	+ "[b]Rayo dorado:[/b] solo las líneas en él dan puntos. Cualquier línea recarga el reloj, hasta el máximo de {time} s: [b]+{bonus} s[/b] en el rayo y [b]+{line} s[/b] fuera. Hay 1 rayo en los primeros niveles y hasta {rays} en los altos; cada uno cambia de lugar cada {ray} s o al acertarlo, y se va oscureciendo. [b]Si hacés la línea cuando ya está oscuro[/b] (últimos {dark} s), no suma puntos ni tiempo y quedás trabado {stun} s.\n\n" \
 	+ "[b]☀ Hanan[/b] (mitad de arriba): {hanan} puntos por papa.\n" \
 	+ "[b]☾ Hurin[/b] (mitad de abajo): {hurin} puntos por papa.\n\n" \
 	+ "[b]✨ Huaca:[/b] una papa marcada en el anillo de afuera. Si borrás su radio, tiñe de ese color las papas interiores de los dos radios vecinos: completalos girando Cayao.\n\n" \
@@ -166,6 +166,7 @@ func _help_text() -> String:
 		"hanan": int(_cfg["hanan_points_per_potato"]), "hurin": int(_cfg["hurin_points_per_potato"]),
 		"bonus": int(_cfg["ray_time_bonus"]), "line": int(_cfg["line_time_bonus"]),
 		"dark": int(_cfg["ray_dark_seconds"]), "stun": int(_cfg["paralysis_seconds"]), "ray": int(_cfg["ray_seconds"]),
+		"rays": _cfg["levels"].reduce(func(n: int, l: Dictionary) -> int: return maxi(n, int(l.get("rays", 1))), 1),
 	})
 
 
@@ -231,9 +232,10 @@ func _process(_delta: float) -> void:
 func _load_level(level: int) -> void:
 	_level = level
 	_board.start_level(_cfg, level)
+	var rays := _board.game.ray_columns.size()
 	_show_card(Card.READY, "Nivel %d" % level,
-			"Meta: %d puntos. El reloj arranca en %d segundos y cada línea lo recarga. Solo puntúa el rayo dorado."
-			% [_board.game.target, int(_board.game.time_limit)], "Jugar")
+			"Meta: %d puntos. El reloj arranca en %d segundos y cada línea lo recarga. Solo puntúan los rayos dorados (%d en este nivel)."
+			% [_board.game.target, int(_board.game.time_limit), rays], "Jugar")
 
 
 func _on_level_ended() -> void:
